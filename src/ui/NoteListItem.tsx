@@ -82,6 +82,8 @@ export const NoteListItem: React.FC<NoteListItemProps> = React.memo(({
     isGeneral,
     readOnly,
     onToggleExpand,
+    onPrimaryPointerDown,
+    onMenuOpened,
     onSelect,
     onStartEdit,
     onSaveEdit,
@@ -171,6 +173,8 @@ export const NoteListItem: React.FC<NoteListItemProps> = React.memo(({
         });
         
         menu.showAtMouseEvent(e.nativeEvent);
+        // The menu owns the following click: it must not fold the card too
+        onMenuOpened();
     };
 
     const chevronIconRef = useRef<HTMLSpanElement>(null);
@@ -229,6 +233,7 @@ export const NoteListItem: React.FC<NoteListItemProps> = React.memo(({
                 onToggleExpand(e, note.id, note.timestampSec);
             }}
             onContextMenu={handleContextMenu}
+            onPointerDown={onPrimaryPointerDown}
         >
             <div className="youtnote-plugin__note-header">
                 <span className="youtnote-plugin__note-header-icon" ref={chevronIconRef}>
@@ -282,7 +287,11 @@ export const NoteListItem: React.FC<NoteListItemProps> = React.memo(({
 
             {isEditing && !readOnly ? (
                 <div className="youtnote-plugin__note-editor-container" onClick={(e) => e.stopPropagation()}>
+                    {/* The editor reads its text once on mount and saves through a ref,
+                        so two edits in one tick would hand the second note the first
+                        note's text. Keying it by the note remounts it every time. */}
                     <ObsidianEditor
+                        key={note.id}
                         app={app}
                         view={view}
                         value={editNoteBody}

@@ -118,6 +118,10 @@ interface TestHooks {
     refCursor: number;
 }
 
+function testHooksValues(): unknown[] {
+    return testHooks().values;
+}
+
 function testHooks(): TestHooks {
     return __youtnoteTestHooks;
 }
@@ -1202,5 +1206,125 @@ describe('transcript back-to-top hidden during caption editing', () => {
         rerender();
         const [syncAfter] = collectByClass(getTree(), FLOAT_SYNC);
         expect(syncAfter.props!['aria-pressed']).toBe(true);
+    });
+});
+
+describe('note card taps', () => {
+    beforeEach(resetTestState);
+
+    // NoteListItem itself is mocked out, so find it by the props only it receives
+    function firstNoteItem(node: unknown): VNodeLike | undefined {
+        if (Array.isArray(node)) {
+            for (const child of node) {
+                const hit = firstNoteItem(child);
+                if (hit) return hit;
+            }
+            return undefined;
+        }
+        if (!node || typeof node !== 'object') return undefined;
+        const vnode = node as VNodeLike;
+        if (typeof vnode.props?.onToggleExpand === 'function' && typeof vnode.props?.onPrimaryPointerDown === 'function') {
+            return vnode;
+        }
+        if (vnode.props?.children !== undefined) return firstNoteItem(vnode.props.children);
+        // Components stay unmounted here; jsx-runtime hangs their children on
+        // the props object itself, which a plain property read does not see.
+        const own = vnode.props as unknown as { children?: unknown };
+        return firstNoteItem(own.children);
+    }
+
+    const NOTE = 'n-tap';
+    const inactiveNote = () => makeNote({ id: NOTE as Note['id'], timestampSec: 75, bodyMarkdown: 'hello' });
+
+    function noteSetup() {
+        const { props } = makeProps({ notes: [inactiveNote()] });
+        const tree = renderView(props);
+        const item = firstNoteItem(tree)!;
+        const expandedAtRender = new Set(testHooksValues().find(v => v instanceof Set) as Set<unknown> ?? []);
+        const expanded = () => [...(testHooksValues().find(v => v instanceof Set) as Set<unknown> ?? [])]
+            .some(id => !expandedAtRender.has(id));
+        return { item, expanded };
+    }
+
+    function pressItem(item: VNodeLike, opts: { pointerType?: string; button?: number; target?: unknown } = {}) {
+        (item.props!.onPrimaryPointerDown as (e: unknown) => void)({
+            button: opts.button ?? 0,
+            pointerId: 1,
+            pointerType: opts.pointerType ?? 'touch',
+            target: opts.target ?? { closest: () => null },
+        });
+    }
+
+    function clickItem(item: VNodeLike, opts: { pointerType?: string; button?: number; target?: unknown } = {}) {
+        (item.props!.onToggleExpand as (e: unknown, id: unknown, ts: number) => void)(
+            {
+                button: opts.button ?? 0,
+                nativeEvent: { pointerType: opts.pointerType ?? 'touch' },
+                target: opts.target ?? { closest: () => null },
+            },
+            NOTE,
+            75,
+        );
+    }
+
+    it('toggles the card on a touch tap that began on the card', () => {
+        const { item, expanded } = noteSetup();
+        pressItem(item);
+        clickItem(item);
+        expect(expanded()).toBe(true);
+    });
+
+    it('ignores a touch click that was not armed by a pointerdown', () => {
+        const { item, expanded } = noteSetup();
+        clickItem(item);
+        expect(expanded()).toBe(false);
+    });
+
+    it('ignores a touch click that arrives well after its press (long press)', () => {
+        const { item, expanded } = noteSetup();
+        const now = vi.spyOn(Date, 'now');
+        now.mockReturnValue(1_000);
+        pressItem(item);
+        now.mockReturnValue(2_000);
+        clickItem(item);
+        now.mockRestore();
+        expect(expanded()).toBe(false);
+    });
+
+    it('does not arm when the press started on a button inside the card', () => {
+        const { item, expanded } = noteSetup();
+        pressItem(item, { target: { closest: () => ({}) } });
+        clickItem(item);
+        expect(expanded()).toBe(false);
+    });
+
+    it('does not arm on a secondary-button press', () => {
+        const { item, expanded } = noteSetup();
+        pressItem(item, { button: 2 });
+        clickItem(item);
+        expect(expanded()).toBe(false);
+    });
+
+    it('drops the arm once the context menu opened', () => {
+        const { item, expanded } = noteSetup();
+        pressItem(item);
+        (item.props!.onMenuOpened as () => void)();
+        clickItem(item);
+        expect(expanded()).toBe(false);
+    });
+
+    it('keeps plain mouse clicks working without a pointerdown', () => {
+        const { item, expanded } = noteSetup();
+        clickItem(item, { pointerType: 'mouse' });
+        expect(expanded()).toBe(true);
+    });
+
+    it('lets a touch tap be consumed only once', () => {
+        const { item, expanded } = noteSetup();
+        pressItem(item);
+        clickItem(item);
+        expect(expanded()).toBe(true);
+        clickItem(item);
+        expect(expanded()).toBe(true);
     });
 });

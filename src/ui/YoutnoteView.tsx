@@ -622,24 +622,41 @@ export const YoutubePluginView: React.FC<YoutubePluginViewProps> = ({
     }, [activeVideoId, setActiveVideoId]);
 
     /**
-     * True only for a primary-button click. Right clicks open the context menu,
-     * and pen/touch taps arrive as primary clicks — those must not toggle the
-     * note or move the video, or the menu and the note state disagree.
+     * Mirrors the floating transcript buttons: a touch or pen tap only acts on
+     * the note when it was armed by its own pointerdown. WebKit fires
+     * contextmenu after touchend, so the hold itself has to be bounded in time
+     * as well: a click that arrives long after the press is a long press, and
+     * opening the menu while also collapsing the card left the two disagreeing.
+     * Mouse clicks are not context-menu predecessors on desktop and pass as is.
      */
+    const NOTE_TAP_MAX_DURATION_MS = 700;
+    const armedNoteTapRef = useRef<{ pointerId: number; at: number } | null>(null);
+
+    const handleNotePointerDown = (e: React.PointerEvent) => {
+        if (e.button !== 0) return;
+        // Buttons in the card act on their own; they must not arm the card
+        if ((e.target as HTMLElement).closest('button, input, a, [contenteditable="true"]')) return;
+        const pointerType = e.pointerType;
+        armedNoteTapRef.current = pointerType && pointerType !== 'mouse'
+            ? { pointerId: e.pointerId, at: Date.now() }
+            : null;
+    };
+
     const allowNotePrimaryClick = (e: React.MouseEvent) => {
         if (e.button !== 0) return false;
         const pointerType = (e.nativeEvent as PointerEvent).pointerType;
-        if (pointerType && pointerType !== 'mouse') return false;
-        return true;
+        if (!pointerType || pointerType === 'mouse') return true;
+        const armed = armedNoteTapRef.current;
+        armedNoteTapRef.current = null;
+        return armed !== null && Date.now() - armed.at < NOTE_TAP_MAX_DURATION_MS;
     };
 
     const handleNoteClick = async (e: React.MouseEvent, noteId: NoteId, timestampSec: number) => {
         // Prevent clicking if we're clicking an action button inside the note
         if ((e.target as HTMLElement).closest('.youtnote-plugin__timestamp-editor')) return;
 
-        // Only a left click acts on the note: the context menu opens on the
-        // right button, and a primary click can still arrive from a pen or a
-        // long press, which would collapse the card and seek the video.
+        // A pen or a long press can still deliver a primary click; those open
+        // the menu instead of folding the card and moving the video.
         if (!allowNotePrimaryClick(e)) return;
 
         // A left click on the note body never starts editing; that is the
@@ -1763,6 +1780,8 @@ export const YoutubePluginView: React.FC<YoutubePluginViewProps> = ({
                             newLineTrigger={settings.newLineTrigger}
                             isGeneral={note.isGeneral === true || note.timestampSec === -1}
                             onToggleExpand={(e, noteId, ts) => { void handleNoteClick(e, noteId, ts); }}
+                            onPrimaryPointerDown={handleNotePointerDown}
+                            onMenuOpened={() => { armedNoteTapRef.current = null; }}
                             onSelect={(noteId, ts) => { void handleNoteSelect(noteId, ts); }}
                             onStartEdit={(noteId, body) => { handleStartEdit(noteId, body); }}
                             onSaveEdit={saveNoteEdit}

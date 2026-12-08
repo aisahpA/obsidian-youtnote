@@ -172,6 +172,8 @@ export interface NoteListItemProps {
     isGeneral: boolean;
     readOnly: boolean;
     onToggleExpand: (e: React.MouseEvent<HTMLDivElement>, noteId: NoteId, timestampSec: number) => void;
+    onPrimaryPointerDown: (e: React.PointerEvent<HTMLDivElement>) => void;
+    onMenuOpened: () => void;
     onSelect: (noteId: NoteId, timestampSec: number) => void;
     onStartEdit: (noteId: NoteId, body: string) => void;
     onSaveEdit: () => void;
