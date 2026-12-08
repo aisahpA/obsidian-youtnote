@@ -602,6 +602,8 @@ to avoid conflicts with other plugins */
     max-height: 100%;
     overflow: hidden;
     padding-left: var(--size-4-2);
+    /* Keep the add-note button clear of the mobile status bar / home indicator */
+    padding-bottom: calc(var(--size-4-4) + var(--safe-area-inset-bottom, 0px) + var(--size-4-2));
 }
 
 .is-mobile .youtnote-plugin__notes-pane {
