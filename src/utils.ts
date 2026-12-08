@@ -45,6 +45,24 @@ export function formatSecondsToDisplay(seconds: number, durationSec: number = 0)
 }
 
 
+/**
+ * Timestamp form for the note cards only: `00:00` under an hour, `0:00:00`
+ * from an hour on. The split follows the note's own position, not the video
+ * length, so the same moment always reads the same way. Files and AI output
+ * keep `formatSecondsToDisplay`, which is what the parser and anchors expect.
+ */
+export function formatNoteTimestamp(seconds: number): string {
+    const total = Math.max(0, Math.floor(seconds));
+    const h = Math.floor(total / 3600);
+    const m = Math.floor((total % 3600) / 60);
+    const s = total % 60;
+    const pad = (num: number) => num.toString().padStart(2, '0');
+    if (h > 0) {
+        return `${h}:${pad(m)}:${pad(s)}`;
+    }
+    return `${pad(m)}:${pad(s)}`;
+}
+
 const YOUTUBE_HOSTS = new Set([
     'youtube.com',
     'm.youtube.com',

@@ -857,16 +857,11 @@ to avoid conflicts with other plugins */
     box-shadow: inset 2px 0 0 var(--interactive-accent);
 }
 
-/* General note (timestamp-less, pinned to top): no rail, label spans the row */
+/* General note (timestamp-less, pinned to top): the label takes the footer of
+   the rail column and the text keeps the second column, so the card stays one
+   row like every timestamped note. */
 .youtnote-plugin__note-card.youtnote-plugin__general-note {
-    row-gap: var(--size-4-2);
     padding: 0 0 12px 12px;
-}
-
-.youtnote-plugin__note-card.youtnote-plugin__general-note > .youtnote-plugin__note-header,
-.youtnote-plugin__note-card.youtnote-plugin__general-note > .youtnote-plugin__markdown-note-body,
-.youtnote-plugin__note-card.youtnote-plugin__general-note > .youtnote-plugin__note-editor-container {
-    grid-column: 1 / -1;
 }
 
 .youtnote-plugin__general-note-label {
@@ -934,6 +929,101 @@ to avoid conflicts with other plugins */
 }
 
 
+
+/* ---------------------------------------------------------------------------
+   Compact layout (Settings → Note layout → Compact)
+   One line per note: the timestamp and the text share a row, so the header is
+   flattened with `display: contents` and both become flex items of the card.
+   The extra spacing comes from margins on the text, not from `row-gap`: the
+   two are siblings in a single row, and a row gap would never apply to them.
+   --------------------------------------------------------------------------- */
+.youtnote-plugin__notes-list.is-compact {
+    gap: 2px;
+}
+
+.youtnote-plugin__notes-list.is-compact .youtnote-plugin__note-card {
+    display: flex;
+    align-items: flex-start;
+    column-gap: var(--youtnote-note-rail-gap);
+    /* One 1.35 line of text plus 4.5px above and below: a 32px row.
+       Literal px, not var(--youtnote-notes-gutter): that variable resolves to
+       var(--size-4-2), which some themes leave undefined, and an unresolved
+       var() drops the whole padding shorthand. */
+    padding: 4.5px 8px 4.5px 0;
+}
+
+.youtnote-plugin__notes-list.is-compact .youtnote-plugin__note-header {
+    display: contents;
+}
+
+/* The timestampless note keeps its label as a real box (it is a pill, not a
+   timestamp), so its header cannot be flattened: it would stretch to the row
+   height and drag the card with it. */
+.youtnote-plugin__notes-list.is-compact .youtnote-plugin__note-card.youtnote-plugin__general-note > .youtnote-plugin__note-header {
+    display: flex;
+    align-items: flex-start;
+}
+
+/* Editable timestamps keep their own box so the editor is not flattened */
+.youtnote-plugin__notes-list.is-compact .youtnote-plugin__timestamp-editor {
+    display: flex;
+    align-items: center;
+    min-width: var(--youtnote-note-rail-width);
+}
+
+.youtnote-plugin__notes-list.is-compact .youtnote-plugin__timestamp {
+    padding-top: 2px;
+    line-height: 1.3;
+}
+
+/* The timestampless note has no rail: its label sits where the body starts */
+.youtnote-plugin__notes-list.is-compact .youtnote-plugin__general-note-label {
+    min-width: var(--youtnote-note-rail-width);
+    padding: 1px var(--size-4-2);
+    font-size: var(--font-ui-smaller);
+}
+
+.youtnote-plugin__notes-list.is-compact .youtnote-plugin__markdown-note-body,
+.youtnote-plugin__notes-list.is-compact .youtnote-plugin__note-editor-container {
+    flex: 1 1 auto;
+    min-width: 0;
+    margin-top: 0;
+}
+
+/* One clipped line while collapsed; expanding keeps the full text and drops
+   back to normal flow. */
+.youtnote-plugin__notes-list.is-compact .youtnote-plugin__note-card:not(.expanded) .youtnote-plugin__markdown-note-body {
+    min-height: 0;
+    /* Tighter leading than the timeline card: one line should read as a row,
+       not as a shrunken card. */
+    line-height: 1.35;
+    max-height: calc(1.35 * var(--font-text-size));
+    line-clamp: 1;
+    -webkit-line-clamp: 1;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    overflow: hidden;
+}
+
+.youtnote-plugin__notes-list.is-compact .youtnote-plugin__note-card.expanded .youtnote-plugin__markdown-note-body {
+    white-space: normal;
+}
+
+/* General notes render a full markdown block; the compact cap is for the
+   one-line timestamp row only, so let this body take its natural height. */
+.youtnote-plugin__notes-list.is-compact .youtnote-plugin__note-card.youtnote-plugin__general-note .youtnote-plugin__markdown-note-body {
+    min-height: 0;
+    max-height: none;
+    line-height: 1.5;
+    white-space: normal;
+    text-overflow: clip;
+}
+
+/* Mobile needs a bigger tap target than a 26px row */
+.is-mobile .youtnote-plugin__notes-list.is-compact .youtnote-plugin__note-card {
+    padding-top: 6px;
+    padding-bottom: 6px;
+}
 
 /* Plain text timestamp: no pill, so the rail reads as one quiet column */
 .youtnote-plugin__timestamp {
@@ -1267,9 +1357,12 @@ to avoid conflicts with other plugins */
     box-shadow: 0 0 0 2px var(--background-modifier-border-focus);
 }
 
-/* Add Note Button */
+/* Add Note Button: sized by its label, right-aligned in the note pane. The
+   button itself is display:flex, which would otherwise stretch it edge to edge. */
 .youtnote-plugin__add-note-btn {
-    width: 100%;
+    align-self: flex-end;
+    width: auto;
+    padding: var(--size-4-1) var(--size-4-3);
 }
 
 /* Add General Note button (in note list header, beside merge/export) */

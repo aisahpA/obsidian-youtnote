@@ -5,6 +5,7 @@ import {
     hasYoutnoteFrontmatter,
     isSafeExternalUrl,
     parseTimestampInput,
+    formatNoteTimestamp,
 } from './utils';
 import {
     parseMarkdownToData,
@@ -425,6 +426,27 @@ Another note.
         expect(exported).toContain('[7](https://youtu.be/abcdefghijk?t=7) other caption');
         expect(exported).not.toContain('Another note.');
         expect(exported).not.toContain('**General note:**');
+    });
+});
+
+describe('formatNoteTimestamp', () => {
+    it('pads minutes and seconds under an hour', () => {
+        expect(formatNoteTimestamp(0)).toBe('00:00');
+        expect(formatNoteTimestamp(5)).toBe('00:05');
+        expect(formatNoteTimestamp(54)).toBe('00:54');
+        expect(formatNoteTimestamp(600)).toBe('10:00');
+        expect(formatNoteTimestamp(3599)).toBe('59:59');
+    });
+
+    it('adds an unpadded hour field from one hour on', () => {
+        expect(formatNoteTimestamp(3600)).toBe('1:00:00');
+        expect(formatNoteTimestamp(3661)).toBe('1:01:01');
+        expect(formatNoteTimestamp(45296)).toBe('12:34:56');
+    });
+
+    it('floors fractional seconds and clamps negatives', () => {
+        expect(formatNoteTimestamp(61.9)).toBe('01:01');
+        expect(formatNoteTimestamp(-5)).toBe('00:00');
     });
 });
 

@@ -621,10 +621,33 @@ export const YoutubePluginView: React.FC<YoutubePluginViewProps> = ({
         setActiveVideoId(id, 'manual');
     }, [activeVideoId, setActiveVideoId]);
 
+    /**
+     * True only for a primary-button click. Right clicks open the context menu,
+     * and pen/touch taps arrive as primary clicks — those must not toggle the
+     * note or move the video, or the menu and the note state disagree.
+     */
+    const allowNotePrimaryClick = (e: React.MouseEvent) => {
+        if (e.button !== 0) return false;
+        const pointerType = (e.nativeEvent as PointerEvent).pointerType;
+        if (pointerType && pointerType !== 'mouse') return false;
+        return true;
+    };
+
     const handleNoteClick = async (e: React.MouseEvent, noteId: NoteId, timestampSec: number) => {
         // Prevent clicking if we're clicking an action button inside the note
         if ((e.target as HTMLElement).closest('.youtnote-plugin__timestamp-editor')) return;
 
+        // Only a left click acts on the note: the context menu opens on the
+        // right button, and a primary click can still arrive from a pen or a
+        // long press, which would collapse the card and seek the video.
+        if (!allowNotePrimaryClick(e)) return;
+
+        // A left click on the note body never starts editing; that is the
+        // double click. Clicking again while editing keeps the note open, so
+        // the caret is not thrown away by a stray click.
+        if (isEditingNote(noteId)) return;
+
+        const wasExpanded = expandedNotes.has(noteId);
         // Toggle expand state
         setExpandedNotes(prev => {
             const next = new Set(prev);
@@ -638,9 +661,15 @@ export const YoutubePluginView: React.FC<YoutubePluginViewProps> = ({
             }
             return next;
         });
-        
-        // Set as active note (for highlighting)
-        setActiveNoteId(noteId);
+
+        // Collapsing the note that is already selected also clears the
+        // highlight; otherwise a note stayed highlighted until another one was
+        // picked and there was no way back to a neutral list.
+        if (wasExpanded && activeNoteId === noteId) {
+            setActiveNoteId(null);
+        } else {
+            setActiveNoteId(noteId);
+        }
 
         // General notes have no timestamp — do not seek the player
         if (timestampSec === -1) return;
@@ -658,6 +687,23 @@ export const YoutubePluginView: React.FC<YoutubePluginViewProps> = ({
 
         // Handle video playback - PlayerAdapter.seek() has internal waiting logic
         await seekToTimestamp(timestampSec, 'note');
+    };
+
+    const isEditingNote = (noteId: NoteId) => !readOnly && editingNoteId === noteId;
+
+    /**
+     * Double click opens the note and its editor in one step: a compact row is
+     * a single line, so editing it without expanding would fight the layout.
+     */
+    const handleStartEdit = (noteId: NoteId, body: string) => {
+        setExpandedNotes(prev => {
+            const next = new Set(prev);
+            if (settings.singleExpandMode) next.clear();
+            next.add(noteId);
+            return next;
+        });
+        setEditingNoteId(noteId);
+        setEditNoteBody(body);
     };
 
     const handleAddNote = async () => {
@@ -1687,6 +1733,8 @@ export const YoutubePluginView: React.FC<YoutubePluginViewProps> = ({
                     className={classNames('youtnote-plugin__notes-list', {
                         // The timestamp spine only makes sense when timestamped notes are listed
                         'has-timeline': filteredVideoNotes.some(note => note.isGeneral !== true && note.timestampSec !== -1),
+                        // Compact layout: one line per note, see --youtnote-note-layout
+                        'is-compact': settings.noteLayout === 'compact',
                     })}
                 >
                     {filteredVideoNotes.map(note => (
@@ -1716,7 +1764,7 @@ export const YoutubePluginView: React.FC<YoutubePluginViewProps> = ({
                             isGeneral={note.isGeneral === true || note.timestampSec === -1}
                             onToggleExpand={(e, noteId, ts) => { void handleNoteClick(e, noteId, ts); }}
                             onSelect={(noteId, ts) => { void handleNoteSelect(noteId, ts); }}
-                            onStartEdit={(noteId, body) => { setEditingNoteId(noteId); setEditNoteBody(body); }}
+                            onStartEdit={(noteId, body) => { handleStartEdit(noteId, body); }}
                             onSaveEdit={saveNoteEdit}
                             onBodyChange={setEditNoteBody}
                             onStartTimestampEdit={(noteId, value) => { setEditingTimestampId(noteId); setEditTimestampValue(value); }}

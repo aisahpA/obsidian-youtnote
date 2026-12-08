@@ -90,6 +90,8 @@ export interface AISettings {
     customTimeoutSeconds: number;
 }
 
+export type NoteLayout = 'timeline' | 'compact';
+
 export interface PluginSettings {
 	pinOnPhone: boolean;
 	autoplayOnNoteSelect: boolean;
@@ -97,6 +99,8 @@ export interface PluginSettings {
 	autoplayOnCaptionSelect: boolean;
 	singleExpandMode: boolean;
 	persistExpandedState: boolean;
+	/** Note list density: the timeline card layout or a compact one-line row. */
+	noteLayout: NoteLayout;
 	newLineTrigger: 'shift+enter' | 'enter';
 	openExportedFile: boolean;
 	showNoteStats: boolean;

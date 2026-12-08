@@ -208,6 +208,7 @@ function makeSettings(overrides: Partial<PluginSettings> = {}): PluginSettings {
         singleExpandMode: true,
         persistExpandedState: false,
         newLineTrigger: 'shift+enter',
+        noteLayout: 'timeline',
         openExportedFile: true,
         showNoteStats: true,
         switchToNotesAfterTranscriptNote: false,

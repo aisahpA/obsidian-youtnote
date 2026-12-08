@@ -114,6 +114,17 @@ describe('mergePluginSettings', () => {
         expect(merged.uriSchemeEnabled).toBe(DEFAULT_SETTINGS.uriSchemeEnabled);
     });
 
+    it('defaults the note layout to the timeline and keeps a valid override', () => {
+        expect(mergePluginSettings(undefined).noteLayout).toBe('timeline');
+        expect(mergePluginSettings({ noteLayout: 'compact' }).noteLayout).toBe('compact');
+        expect(mergePluginSettings({ noteLayout: 'timeline' }).noteLayout).toBe('timeline');
+    });
+
+    it('falls back to the timeline for an unknown note layout', () => {
+        expect(mergePluginSettings({ noteLayout: 'grid' }).noteLayout).toBe('timeline');
+        expect(mergePluginSettings({ noteLayout: 42 }).noteLayout).toBe('timeline');
+    });
+
     it('deeply merges a partial ai block', () => {
         const merged = mergePluginSettings({
             ai: {

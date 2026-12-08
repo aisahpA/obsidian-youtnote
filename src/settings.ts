@@ -1,6 +1,6 @@
 import { App, PluginSettingTab, SecretComponent, Setting } from "obsidian";
 import YoutnotePlugin from "./main";
-import { AISettings, PluginSettings } from "./types";
+import { AISettings, NoteLayout, PluginSettings } from "./types";
 import { AIProviderError } from "./ai/types";
 import { getAIErrorPresentation } from "./ai/errorPresentation";
 import { showYoutnoteNotice } from "./notices";
@@ -12,6 +12,7 @@ export const DEFAULT_SETTINGS: PluginSettings = {
 	autoplayOnVideoSelect: false,
 	autoplayOnCaptionSelect: false,
 	singleExpandMode: true,
+	noteLayout: 'timeline',
 	newLineTrigger: 'shift+enter',
 	persistExpandedState: false,
 	openExportedFile: true,
@@ -93,6 +94,7 @@ export function mergePluginSettings(raw: unknown): PluginSettings {
 		: source.autoplayOnNoteSelect === true;
 	merged.autoplayOnVideoSelect = source.autoplayOnVideoSelect === true;
 	merged.rememberPlaybackPosition = source.rememberPlaybackPosition === true;
+	merged.noteLayout = source.noteLayout === 'compact' ? 'compact' : 'timeline';
 	merged.ai = mergeAISettings(source.ai);
 	return merged;
 }
@@ -162,12 +164,27 @@ interface ToggleDef {
 	key: ToggleKey;
 }
 
+type DropdownKey = keyof Pick<PluginSettings, 'newLineTrigger' | 'noteLayout'>;
+
 interface DropdownDef {
 	kind: 'dropdown';
 	name: string;
 	desc: string;
-	key: 'newLineTrigger';
+	key: DropdownKey;
 	options: Record<string, string>;
+}
+
+/**
+ * Dropdown controls hand back a plain string; each key owns its own valid
+ * values, so narrow here instead of casting at every call site.
+ */
+function assignDropdownSetting(settings: PluginSettings, key: DropdownKey, value: string): void {
+	if (key === 'newLineTrigger') {
+		settings.newLineTrigger = value === 'enter' ? 'enter' : 'shift+enter';
+		return;
+	}
+	const layout: NoteLayout = value === 'compact' ? 'compact' : 'timeline';
+	settings.noteLayout = layout;
 }
 
 interface CustomDef {
@@ -236,6 +253,16 @@ const SETTING_DEFINITIONS: SettingGroupDef[] = [
 				name: 'Single expand mode',
 				desc: 'Only allow one note to be expanded at a time. Expanding a note will collapse others.',
 				key: 'singleExpandMode',
+			},
+			{
+				kind: 'dropdown',
+				name: 'Note layout',
+				desc: 'How notes are listed. Timeline shows a two-line card with the timestamp in its own rail; compact keeps each note on one line.',
+				key: 'noteLayout',
+				options: {
+					'timeline': 'Timeline (two lines)',
+					'compact': 'Compact (one line)',
+				},
 			},
 			{
 				kind: 'dropdown',
@@ -631,7 +658,7 @@ export class YoutnoteSettingTab extends PluginSettingTab {
 							dropdown
 								.setValue(this.plugin.settings[item.key])
 								.onChange(async (value) => {
-									this.plugin.settings[item.key] = value as 'enter' | 'shift+enter';
+									assignDropdownSetting(this.plugin.settings, item.key, value);
 									await persistAndRefresh();
 								});
 						});

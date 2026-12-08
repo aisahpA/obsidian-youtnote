@@ -2,12 +2,12 @@ import React, { useRef, useEffect } from 'react';
 import classNames from 'classnames';
 import { MarkdownRenderer, Component, Platform, setIcon, Menu } from 'obsidian';
 import { ObsidianEditor } from './ObsidianEditor';
-import { formatSecondsToDisplay, isSafeExternalUrl } from '../utils';
+import { formatNoteTimestamp, isSafeExternalUrl } from '../utils';
 import { ConfirmModal } from './MessageBoxes';
 import { NoteListItemProps } from '../types';
 
 // Component for markdown rendering
-const MarkdownNoteBody: React.FC<{ app: import('obsidian').App; body: string; sourcePath: string; onDoubleClick: () => void; isExpanded: boolean; readOnly: boolean }> = React.memo(({ app, body, sourcePath, onDoubleClick, isExpanded, readOnly }) => {
+const MarkdownNoteBody: React.FC<{ app: import('obsidian').App; body: string; sourcePath: string; onDoubleClick: () => void; readOnly: boolean }> = React.memo(({ app, body, sourcePath, onDoubleClick, readOnly }) => {
     const containerRef = useRef<HTMLDivElement>(null);
     const componentRef = useRef<Component | null>(null);
 
@@ -43,11 +43,8 @@ const MarkdownNoteBody: React.FC<{ app: import('obsidian').App; body: string; so
             className="youtnote-plugin__markdown-note-body" 
             onDoubleClick={onDoubleClick}
             onClick={(e) => {
-                // When expanded, stop propagation to prevent note collapse/highlight
-                if (isExpanded) {
-                    e.stopPropagation();
-                }
-                
+                // The text is the note: a click on it folds the note back like a
+                // click anywhere else on the card. Links below still win over it.
                 const target = e.target as HTMLElement;
                 const anchor = target.closest('a');
                 if (anchor && containerRef.current?.contains(anchor)) {
@@ -100,7 +97,7 @@ export const NoteListItem: React.FC<NoteListItemProps> = React.memo(({
     const handleTimestampDoubleClick = (e: React.MouseEvent) => {
         e.stopPropagation();
         if (readOnly) return;
-        const formattedValue = formatSecondsToDisplay(note.timestampSec, maxDuration);
+        const formattedValue = formatNoteTimestamp(note.timestampSec);
         onStartTimestampEdit(note.id, formattedValue);
     };
 
@@ -155,7 +152,7 @@ export const NoteListItem: React.FC<NoteListItemProps> = React.memo(({
                     .setTitle('Edit timestamp')
                     .setIcon('clock')
                     .onClick(() => {
-                        const formattedValue = formatSecondsToDisplay(note.timestampSec, maxDuration);
+                        const formattedValue = formatNoteTimestamp(note.timestampSec);
                         onStartTimestampEdit(note.id, formattedValue);
                     });
             });
@@ -224,7 +221,13 @@ export const NoteListItem: React.FC<NoteListItemProps> = React.memo(({
                 // Timestamped notes share the rail, connected by the list spine
                 'has-timeline': !isGeneral,
             })}
-            onClick={(e) => onToggleExpand(e, note.id, note.timestampSec)}
+            onClick={(e) => {
+                // A "GENERAL NOTE" label is display only; if it ever renders as a
+                // real control (it does on some theme builds), let it work and do
+                // not toggle the note underneath it.
+                if ((e.target as HTMLElement).closest('button, input, a')) return;
+                onToggleExpand(e, note.id, note.timestampSec);
+            }}
             onContextMenu={handleContextMenu}
         >
             <div className="youtnote-plugin__note-header">
@@ -269,11 +272,10 @@ export const NoteListItem: React.FC<NoteListItemProps> = React.memo(({
                 ) : (
                     <span
                         className="youtnote-plugin__timestamp"
-                        onClick={(e) => e.stopPropagation()}
                         onDoubleClick={handleTimestampDoubleClick}
                         aria-label={readOnly ? undefined : 'Double click to edit'}
                     >
-                        {formatSecondsToDisplay(note.timestampSec, maxDuration)}
+                        {formatNoteTimestamp(note.timestampSec)}
                     </span>
                 )}
             </div>
@@ -308,7 +310,6 @@ export const NoteListItem: React.FC<NoteListItemProps> = React.memo(({
                     body={note.bodyMarkdown}
                     sourcePath=""
                     onDoubleClick={readOnly ? () => {} : handleBodyDoubleClick}
-                    isExpanded={isExpanded}
                     readOnly={readOnly}
                 />
             )}
