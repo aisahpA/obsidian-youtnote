@@ -10,7 +10,14 @@ to avoid conflicts with other plugins */
     --youtnote-mobile-notes-margin-top: 35px;
     --youtnote-mobile-notes-margin-bottom: 90px;
     --youtnote-caption-timestamp-offset: 1px;
-    --youtnote-editor-min-height: 26px;
+    /* A collapsed note shows two lines of preview (line-height 1.5), so the
+       editor starts at that same height and the card does not jump when the
+       note switches to edit mode. */
+    /* px, not calc(): nesting vars inside a property that later feeds
+       min-height resolves to 0 here (same trap as the rail variables).
+       48px = the two-line preview height (2 * 1.5 * 16px), so a card does not
+       change height when it switches to edit mode. */
+    --youtnote-editor-min-height: 48px;
     --youtnote-loading-indicator-width: 40px;
     --youtnote-loading-indicator-height: 20px;
     --youtnote-dot-size: 10px;
@@ -20,6 +27,28 @@ to avoid conflicts with other plugins */
     --youtnote-dot-shadow-after: 10014px;
     --youtnote-dot-spread-rest: -5px;
     --youtnote-dot-spread-peak: 2px;
+    /* Notes pane layout: cap the reading measure and the timestamp rail width */
+    --youtnote-notes-content-max-width: 560px;
+    /* Self-contained px for the same reason as the rail values below. */
+    --youtnote-note-rail-gap: 8px;
+    /* Left edge of the notes list, shared by the rail, the spine and the cards.
+       The spine sits 8px left of the timestamp text; the timestamp is the last
+       thing in the rail, so the text column ends up 12px (8px gap + 4px) right
+       of the spine. --youtnote-note-rail-indent is the gap before the digits.
+       Tune the four numbers together, not one at a time. */
+    --youtnote-notes-gutter: var(--size-4-2);
+    /* Self-contained px: nesting var(--size-4-x) inside calc() on a property
+       that is later used as padding silently resolves to 0 in Obsidian's
+       Chromium, so the rail collapsed onto the digits. */
+    --youtnote-note-spine-offset: 8px;
+    --youtnote-note-rail-indent: 8px;
+    --youtnote-note-rail-width: 40px;
+    /* Same top gap for the preview and the editor, so the two states keep an
+       identical height and identical top spacing. Fixed px instead of 1em: the
+       preview and the editor have different font sizes, so 1em resolved to
+       16px vs 15px and left a 1px height jump. The card's own top padding is
+       reduced by this amount to stay height-neutral. */
+    --youtnote-note-top-gap: 16px;
 }
 
 
@@ -630,11 +659,15 @@ to avoid conflicts with other plugins */
 .youtnote-plugin__notes-list {
     display: flex;
     flex-direction: column;
-    gap: var(--size-4-3);
+    gap: var(--size-4-1);
     overflow-y: auto;
     flex: 0 1 auto;
     max-height: 100%;
     padding-right: var(--size-4-2); /* For scrollbar */
+    /* Keep the reading measure readable when the pane is dragged wide */
+    width: 100%;
+    max-width: var(--youtnote-notes-content-max-width);
+    box-sizing: border-box;
 }
 
 /* Transcript view */
@@ -784,32 +817,56 @@ to avoid conflicts with other plugins */
     color: var(--text-muted);
 }
 
+/* Two-column layout: timestamp rail on the left, note content on the right.
+   The row is a grid so the content column always starts at the same x, which
+   keeps the body aligned across cards even when a timestamp runs wider. */
 .youtnote-plugin__note-card {
-    display: flex;
-    flex-direction: column;
-    padding: var(--size-4-3);
-    background-color: var(--background-secondary);
-    border: var(--border-width) solid var(--background-modifier-border);
-    border-radius: var(--radius-m);
+    display: grid;
+    /* The rail is sized by the timestamp, not by a percentage of the pane.
+       No max-content here: home themes that turn cards into shrink-wrapped
+       items make that resolve to half the list and push the rail to the middle. */
+    grid-template-columns: auto minmax(0, 1fr);
+    /* The rail column also owns the timeline line, so the text column starts
+       after it: rail width + this gap keeps a visible gutter on both sides. */
+    column-gap: var(--youtnote-note-rail-gap);
+    /* 1em: the gap between the timestamp rail and the note body in both read
+       and edit mode, so the two states share the same top spacing. */
+    row-gap: 1em;
+    /* No left padding: the rail sits flush with the pane edge.
+       The top padding is reduced by --youtnote-note-top-gap because the note
+       body (preview and editor alike) carries that gap itself; otherwise the
+       card would grow by it. */
+    padding: calc(var(--size-4-1) - var(--youtnote-note-top-gap)) var(--youtnote-notes-gutter) var(--size-4-1) 0;
+    border-radius: var(--radius-s);
     cursor: var(--cursor-link);
-    transition: background-color 0.15s ease, border-color 0.15s ease;
+    transition: background-color 0.15s ease, box-shadow 0.15s ease;
 }
 
 .youtnote-plugin__note-card:hover {
     background-color: var(--background-modifier-hover);
 }
 
-.youtnote-plugin__note-card.youtnote-plugin__active-note {
-    border-color: var(--interactive-accent);
-}
-
-/* General note (timestamp-less, pinned to top) */
-.youtnote-plugin__note-card.youtnote-plugin__general-note {
-    background-color: var(--background-primary-alt, var(--background-primary));
-}
-
-.youtnote-plugin__note-card.youtnote-plugin__general-note:hover {
+/* Expanded note is the only one with a visible frame */
+.youtnote-plugin__note-card.expanded {
     background-color: var(--background-modifier-hover);
+    box-shadow: inset 2px 0 0 var(--interactive-accent);
+}
+
+.youtnote-plugin__note-card.youtnote-plugin__active-note {
+    background-color: var(--background-modifier-active-hover);
+    box-shadow: inset 2px 0 0 var(--interactive-accent);
+}
+
+/* General note (timestamp-less, pinned to top): no rail, label spans the row */
+.youtnote-plugin__note-card.youtnote-plugin__general-note {
+    row-gap: var(--size-4-2);
+    padding: 0 0 12px 12px;
+}
+
+.youtnote-plugin__note-card.youtnote-plugin__general-note > .youtnote-plugin__note-header,
+.youtnote-plugin__note-card.youtnote-plugin__general-note > .youtnote-plugin__markdown-note-body,
+.youtnote-plugin__note-card.youtnote-plugin__general-note > .youtnote-plugin__note-editor-container {
+    grid-column: 1 / -1;
 }
 
 .youtnote-plugin__general-note-label {
@@ -830,40 +887,90 @@ to avoid conflicts with other plugins */
     line-height: 1;
 }
 
+/* Timestamp rail: the header occupies the first grid column */
 .youtnote-plugin__note-header {
+    grid-column: 1;
+    grid-row: 1;
+    position: relative;
     display: flex;
-    align-items: center;
-    gap: var(--size-4-2);
-    margin-bottom: var(--size-4-2);
+    align-items: flex-start;
+    justify-content: flex-end;
+    gap: var(--size-4-1);
+    min-width: 0;
     font-size: var(--font-text-size);
-    font-weight: 600;
     color: var(--text-normal);
+    line-height: 1.5;
 }
 
+/* The chevron stays in the DOM (it is rendered by setIcon) but stays hidden:
+   the rail is plain text and the expand state is shown on the card. */
 .youtnote-plugin__note-header-icon {
-    display: flex;
-    align-items: center;
-    color: var(--text-muted);
+    display: none;
 }
 
-.youtnote-plugin__note-card:hover .youtnote-plugin__note-header-icon {
-    color: var(--text-normal);
+/* Timeline spine: a quiet vertical line between the rail and the content.
+   It spans the cards; the extra list padding lets it reach the list edges. */
+.youtnote-plugin__notes-list.has-timeline {
+    position: relative;
 }
 
+/* One line for the whole list: drawn by the list, under the cards, so it does
+   not jump between card backgrounds and does not pile up per card. */
+.youtnote-plugin__notes-list.has-timeline::before {
+    content: '';
+    position: absolute;
+    top: var(--size-4-4);
+    bottom: var(--size-4-4);
+    left: calc(var(--youtnote-note-spine-offset) - 1px);
+    width: var(--border-width);
+    background-color: var(--background-modifier-border);
+    pointer-events: none;
+    z-index: 0;
+}
+
+.youtnote-plugin__note-card.has-timeline {
+    position: relative;
+    z-index: 1;
+}
+
+
+
+/* Plain text timestamp: no pill, so the rail reads as one quiet column */
 .youtnote-plugin__timestamp {
-    background-color: var(--background-primary);
-    padding: var(--size-2-1) var(--size-2-3);
-    border-radius: var(--radius-s);
+    background-color: transparent;
+    border: none;
+    border-radius: 0;
     font-family: var(--font-monospace);
-    font-size: var(--font-smaller);
-    border: var(--border-width) solid var(--background-modifier-border);
+    font-size: var(--font-text-size);
+    /* 1.1 keeps the digits tight; the header row is stretched to the body's
+       first line so both still start at the same height. */
+    line-height: 1.1;
+    /* The gap before the digits lives here, not on the card: home themes reset
+       card padding with `padding: 0`, which clipped the first digit. */
+    padding: 8px 0 0 var(--youtnote-note-rail-indent);
+    min-width: var(--youtnote-note-rail-width);
+    box-sizing: border-box;
+    color: var(--text-muted);
+    white-space: nowrap;
     cursor: var(--cursor-link);
-    transition: background-color 0.15s ease, border-color 0.15s ease;
+    transition: color 0.15s ease;
 }
 
 .youtnote-plugin__timestamp:hover {
-    background-color: var(--background-modifier-hover);
-    border-color: var(--interactive-accent);
+    background-color: transparent;
+    border-color: transparent;
+    color: var(--interactive-accent);
+}
+
+/* Note content column: always the second grid cell and always normal flow, so
+   the ellipsis clamp only kicks in while the card is collapsed. */
+.youtnote-plugin__note-body,
+.youtnote-plugin__markdown-note-body,
+.youtnote-plugin__note-editor-container {
+    grid-column: 2;
+    grid-row: 1;
+    align-self: start;
+    min-width: 0;
 }
 
 .youtnote-plugin__note-body {
@@ -872,10 +979,7 @@ to avoid conflicts with other plugins */
     color: var(--text-muted);
     line-height: 1.5;
     white-space: pre-wrap;
-    background-color: var(--background-primary);
-    padding: var(--size-4-2);
-    border-radius: var(--radius-m);
-    /* Collapsed state by default */
+    /* Collapsed state by default - reserves space for 2 lines */
     display: -webkit-box;
     line-clamp: 2;
     -webkit-line-clamp: 2;
@@ -884,7 +988,6 @@ to avoid conflicts with other plugins */
 }
 
 .youtnote-plugin__note-card.expanded .youtnote-plugin__note-body {
-    display: block;
     color: var(--text-normal);
 }
 
@@ -894,15 +997,17 @@ to avoid conflicts with other plugins */
     font-size: var(--font-text-size);
     color: var(--text-muted);
     line-height: 1.5;
-    background-color: var(--background-primary);
-    padding-block: var(--size-4-1);
-    padding-inline: var(--size-4-2);
-    border-radius: var(--radius-m);
-    /* Collapsed state by default - reserves space for 2 lines */
-    display: -webkit-box;
-    line-clamp: 2;
-    -webkit-line-clamp: 2;
-    -webkit-box-orient: vertical;
+    /* Shared with the editor below, see --youtnote-note-top-gap. Margin, not
+       padding: the element is border-box, so padding here only squeezed the
+       two preview lines instead of adding the gap. */
+    margin-top: var(--youtnote-note-top-gap);
+    /* Collapsed preview: exactly two lines.
+       Obsidian's Chromium drops `display: -webkit-box` (measured: the
+       declaration is thrown away, even with !important inline), so the
+       line-clamp route silently shows the full note. The fixed 2-line height
+       plus overflow:hidden is what actually clips it here, and it also keeps
+       a card the same height from preview to edit mode. */
+    min-height: calc(2 * 1.5 * var(--font-text-size));
     overflow: hidden;
     cursor: var(--cursor-link);
     /* Min height = 2 lines * line-height (1.5) * font-size (14px) = 42px */
@@ -913,15 +1018,23 @@ to avoid conflicts with other plugins */
 }
 
 .youtnote-plugin__note-card.expanded .youtnote-plugin__markdown-note-body {
-    display: block;
     color: var(--text-normal);
-    overflow: visible;
     cursor: var(--cursor);
+    /* Show the whole note again */
+    min-height: unset;
     /* Keep same min-height to prevent shrinking on single-line notes */
     min-height: 3em;
-    /* Handle very long words that would overflow */
-    word-wrap: break-word;
-    overflow-wrap: break-word;
+}
+
+/* Collapse the rendered markdown's own top/bottom margins: the card grid
+   already spaces the rail and the body, and those margins made an expanded
+   one-paragraph note 8px taller than the same note in edit mode (56 vs 48). */
+.youtnote-plugin__markdown-note-body > :first-child {
+    margin-top: 0;
+}
+
+.youtnote-plugin__markdown-note-body > :last-child {
+    margin-bottom: 0;
 }
 
 /* Scale down markdown elements to match note context */
@@ -956,7 +1069,7 @@ to avoid conflicts with other plugins */
 }
 
 .youtnote-plugin__markdown-note-body p {
-    margin: 0.5em 0;
+    margin: 1em 0;
 }
 
 .youtnote-plugin__markdown-note-body ul,
@@ -991,14 +1104,21 @@ to avoid conflicts with other plugins */
     padding: 0;
 }
 
+/* The card already shows the active state (background + accent edge), so the
+   embedded editor does not add its own frame on top of it. */
 .youtnote-plugin__note-editor-container {
     width: 100%;
+    /* Same 1em gap as the preview, so read and edit mode match. Uses margin,
+       not top padding: the editor reads its own height and a padded container
+       clipped it instead of moving it down. */
+    /* No margin here: the gap belongs to .youtnote-plugin__obsidian-editor-container,
+       which is the element that also sets the text-area min-height. */
     margin-top: 0;
-    border: var(--border-width) solid var(--interactive-accent);
-    border-radius: var(--radius-m);
-    background-color: var(--background-primary);
+    border: none;
+    border-radius: var(--radius-s);
+    background-color: transparent;
     overflow: hidden;
-    padding: var(--size-4-2);
+    padding: 0;
     position: relative;
 }
 
@@ -1011,9 +1131,11 @@ to avoid conflicts with other plugins */
 
 .youtnote-plugin__obsidian-editor-container {
     width: 100%;
-    min-height: var(--youtnote-editor-min-height);
     border-radius: 0;
     background-color: transparent;
+    /* Same 1em gap the preview gets from its padding-top: margin here keeps
+       min-height meaning "text area" instead of being inflated by the gap. */
+    margin-top: var(--youtnote-note-top-gap);
     padding: 0;
     --embed-border-start: 0px;
 }
@@ -1028,6 +1150,19 @@ to avoid conflicts with other plugins */
     font-family: var(--font-text);
     font-size: var(--font-text-size);
     line-height: 1.5;
+}
+
+/* Editing must look like the note itself: the minimum editor style in some
+   themes/templates turns the body into monospace and shows a line-number
+   gutter, which made an editing card look like code. */
+.youtnote-plugin__obsidian-editor-container .cm-content,
+.youtnote-plugin__obsidian-editor-container .cm-line {
+    font-family: var(--font-text);
+}
+
+.youtnote-plugin__obsidian-editor-container .cm-gutters,
+.youtnote-plugin__obsidian-editor-container .cm-lineNumbers {
+    display: none;
 }
 
 .youtnote-plugin__obsidian-editor-container .cm-content {
@@ -1062,44 +1197,6 @@ to avoid conflicts with other plugins */
 
 .youtnote-plugin__obsidian-editor-container:focus-within {
     outline: none;
-}
-
-.youtnote-plugin__note-actions {
-    display: flex;
-    justify-content: flex-end;
-    gap: var(--size-4-2);
-    margin-top: var(--size-4-3);
-    padding-top: var(--size-4-2);
-    border-top: var(--border-width) solid var(--background-modifier-border);
-}
-
-.youtnote-plugin__note-actions button {
-    background: transparent;
-    border: none;
-    color: var(--text-muted);
-    cursor: var(--cursor-link);
-    padding: var(--size-4-1);
-    border-radius: var(--button-radius);
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    transition: all 0.15s ease;
-}
-
-.youtnote-plugin__note-actions button:hover:not(:disabled) {
-    color: var(--text-normal);
-    background-color: var(--background-modifier-hover);
-}
-
-.youtnote-plugin__note-actions button:disabled {
-    opacity: 0.3;
-    cursor: var(--cursor);
-    pointer-events: none;
-}
-
-.is-mobile .youtnote-plugin__transcript-actions button,
-.is-mobile .youtnote-plugin__note-actions button {
-    border-radius: var(--radius-m);
 }
 
 .youtnote-plugin__timestamp-editor {
@@ -1176,6 +1273,9 @@ to avoid conflicts with other plugins */
 }
 
 /* Add General Note button (in note list header, beside merge/export) */
+
+/* To opt out of the notes-pane reading cap, override the variable, e.g.
+   .youtnote-plugin__notes-list { --youtnote-notes-content-max-width: none; } */
 
 /* URL Input Modal/Row */
 .youtnote-plugin__add-video-form {

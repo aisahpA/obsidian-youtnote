@@ -160,9 +160,20 @@ export const ObsidianEditor: React.FC<ObsidianEditorProps> = ({ app, view, value
         editorInstanceRef.current = editor;
         editor.set(value || '');
 
-        // Focus the editor
+        // Focus the editor with the caret at the end: editing a note is almost
+        // always appending to it. editor.editor only forward-declares focus(),
+        // so look up the real CodeMirror view through the DOM tile instead.
         window.setTimeout(() => {
-            editor.editor?.focus();
+            const cmContent = container.querySelector<HTMLElement>('.cm-content');
+            const cmView = (cmContent as unknown as { cmTile?: { view?: EditorView } } | null)
+                ?.cmTile?.view;
+            if (cmView) {
+                const end = cmView.state.doc.length;
+                cmView.dispatch({ selection: { anchor: end, head: end } });
+                cmView.focus();
+            } else {
+                editor.editor?.focus();
+            }
             // Scroll editor into view after a short delay to let layout settle
             if (Platform.isMobile) {
                 window.setTimeout(() => {

@@ -120,16 +120,6 @@ export const NoteListItem: React.FC<NoteListItemProps> = React.memo(({
         ).open();
     };
 
-    const handleDelete = (e: React.MouseEvent) => {
-        e.stopPropagation();
-        confirmDeleteNote();
-    };
-
-    const handleEditClick = (e: React.MouseEvent) => {
-        e.stopPropagation();
-        onStartEdit(note.id, note.bodyMarkdown);
-    };
-
     const handleMobileSavePointerUp = (e: React.PointerEvent<HTMLButtonElement>) => {
         e.preventDefault();
         e.stopPropagation();
@@ -187,8 +177,6 @@ export const NoteListItem: React.FC<NoteListItemProps> = React.memo(({
     };
 
     const chevronIconRef = useRef<HTMLSpanElement>(null);
-    const editIconRef = useRef<HTMLButtonElement>(null);
-    const deleteIconRef = useRef<HTMLButtonElement>(null);
     const mobileSaveIconRef = useRef<HTMLButtonElement>(null);
     const timestampEditRef = useRef<HTMLDivElement>(null);
     const hasInitializedTimestampEdit = useRef(false);
@@ -200,20 +188,6 @@ export const NoteListItem: React.FC<NoteListItemProps> = React.memo(({
             setIcon(chevronIconRef.current, isExpanded ? 'chevron-down' : 'chevron-right');
         }
     }, [isExpanded]);
-
-    useEffect(() => {
-        if (editIconRef.current) {
-            editIconRef.current.empty();
-            setIcon(editIconRef.current, 'pencil');
-        }
-    }, [isExpanded, isEditing]);
-
-    useEffect(() => {
-        if (deleteIconRef.current) {
-            deleteIconRef.current.empty();
-            setIcon(deleteIconRef.current, 'trash');
-        }
-    }, [isExpanded, isEditing]);
 
     useEffect(() => {
         if (mobileSaveIconRef.current) {
@@ -247,6 +221,8 @@ export const NoteListItem: React.FC<NoteListItemProps> = React.memo(({
                 expanded: isExpanded,
                 'youtnote-plugin__active-note': isActive,
                 'youtnote-plugin__general-note': isGeneral,
+                // Timestamped notes share the rail, connected by the list spine
+                'has-timeline': !isGeneral,
             })}
             onClick={(e) => onToggleExpand(e, note.id, note.timestampSec)}
             onContextMenu={handleContextMenu}
@@ -337,24 +313,6 @@ export const NoteListItem: React.FC<NoteListItemProps> = React.memo(({
                 />
             )}
 
-            {isExpanded && !readOnly && (
-                <div className="youtnote-plugin__note-actions">
-                    <button 
-                        ref={editIconRef} 
-                        onClick={handleEditClick} 
-                        aria-label="Edit note"
-                        disabled={isEditing}
-                    >
-                    </button>
-                    <button 
-                        ref={deleteIconRef} 
-                        onClick={handleDelete} 
-                        aria-label="Delete note"
-                        disabled={isEditing}
-                    >
-                    </button>
-                </div>
-            )}
         </div>
     );
 });

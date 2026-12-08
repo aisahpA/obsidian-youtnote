@@ -623,7 +623,7 @@ export const YoutubePluginView: React.FC<YoutubePluginViewProps> = ({
 
     const handleNoteClick = async (e: React.MouseEvent, noteId: NoteId, timestampSec: number) => {
         // Prevent clicking if we're clicking an action button inside the note
-        if ((e.target as HTMLElement).closest('.youtnote-plugin__note-actions') || (e.target as HTMLElement).closest('.youtnote-plugin__timestamp-editor')) return;
+        if ((e.target as HTMLElement).closest('.youtnote-plugin__timestamp-editor')) return;
 
         // Toggle expand state
         setExpandedNotes(prev => {
@@ -1683,7 +1683,12 @@ export const YoutubePluginView: React.FC<YoutubePluginViewProps> = ({
                         )}
                     </div>
                 ) : (
-                <div className="youtnote-plugin__notes-list">
+                <div
+                    className={classNames('youtnote-plugin__notes-list', {
+                        // The timestamp spine only makes sense when timestamped notes are listed
+                        'has-timeline': filteredVideoNotes.some(note => note.isGeneral !== true && note.timestampSec !== -1),
+                    })}
+                >
                     {filteredVideoNotes.map(note => (
                         <div
                             key={note.id}
