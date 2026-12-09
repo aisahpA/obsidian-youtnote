@@ -67,12 +67,30 @@ function useTranscriptFloatingButton(icon: string) {
     return { setButtonRef, onPointerDown, onPointerCancel, onPointerLeave, acceptClick };
 }
 
-/** Bottom edge of the pinned player strip, or null when nothing is pinned. */
+/**
+ * Bottom edge of whatever is pinned at the top, or null when nothing is.
+ *
+ * Two layouts pin different boxes: the player alone, or (since the notes tools
+ * moved into it) the whole player card — video plus search row plus tools row.
+ * Measuring the player container in the second case stops ~60px short of the
+ * real edge and the row lands behind the pinned card, so measure the outermost
+ * sticky ancestor of the player instead of assuming which one moved.
+ */
 function getStickyStripBottom(scope: HTMLElement): number | null {
-    const strip = Array.from(scope.querySelectorAll<HTMLElement>('.youtnote-plugin__player-container'))
-        .find(el => window.getComputedStyle(el).position === 'sticky');
+    // No layout environment (unit tests call this path with plain objects).
+    if (typeof window === 'undefined') return null;
+    const player = scope.querySelector<HTMLElement>('.youtnote-plugin__player-container');
+    if (!player) return null;
+    let strip: HTMLElement | null = null;
+    for (let el: HTMLElement | null = player; el && el !== scope.parentElement; el = el.parentElement) {
+        if (window.getComputedStyle(el).position === 'sticky') strip = el;
+        if (el === scope) break;
+    }
     return strip ? Math.max(0, strip.getBoundingClientRect().bottom) : null;
 }
+
+/** Breathing room between the pinned player and the row revealed under it. */
+export const NOTE_REVEAL_GAP = 8;
 
 export const YoutubePluginView: React.FC<YoutubePluginViewProps> = ({ 
     app,
@@ -274,12 +292,54 @@ export const YoutubePluginView: React.FC<YoutubePluginViewProps> = ({
      * sat below the fold and under the native toolbar.
      */
     const editTopAnchorRef = useRef<{ noteId: NoteId; offset: number } | null>(null);
+    /**
+     * A note just added from the add button while the player is pinned: on the
+     * way out of its editor the list goes to that note instead of back to
+     * where it stood before.
+     */
+    const revealAfterEditRef = useRef<NoteId | null>(null);
+    /**
+     * Scrolls the page so a note sits right under the pinned player. The row is
+     * measured from the strip's bottom, not the viewport top, because the
+     * sticky card can be "visible" and still be half hidden behind it.
+     */
+    const scrollNoteUnderStrip = useCallback((noteId: NoteId) => {
+        const container = containerRef.current;
+        if (!container) return;
+        const list = container.querySelector<HTMLElement>('.youtnote-plugin__notes-list');
+        const scroller = list && list.scrollHeight > list.clientHeight + 1 ? list : container;
+        const apply = () => {
+            const live = containerRef.current;
+            if (!live) return;
+            const card = live.querySelector<HTMLElement>(`[data-note-id="${noteId}"]`);
+            if (!card) return;
+            const stripBottom = getStickyStripBottom(live);
+            const origin = stripBottom ?? live.getBoundingClientRect().top;
+            const target = card.getBoundingClientRect().top + live.scrollTop - origin - NOTE_REVEAL_GAP;
+            scroller.scrollTop = Math.max(0, target);
+        };
+        // First pass once the editing layout is gone, a second one after the
+        // row has taken its reading height back (a taller/shorter card moves
+        // the exact offset by a few pixels).
+        apply();
+        requestAnimationFrame(() => {
+            requestAnimationFrame(apply);
+        });
+    }, []);
     const restoreEditScroll = useCallback(() => {
         const saved = editScrollRestoreRef.current;
         const anchor = editTopAnchorRef.current;
+        const revealAfterEdit = revealAfterEditRef.current;
         editScrollRestoreRef.current = null;
         editTopAnchorRef.current = null;
-        if (!saved || !Platform.isMobile) return;
+        revealAfterEditRef.current = null;
+        if (!Platform.isMobile || (!saved && !revealAfterEdit)) return;
+        // A note added from the add button wins over "put me back where I was".
+        if (revealAfterEdit) {
+            scrollNoteUnderStrip(revealAfterEdit);
+            return;
+        }
+        if (!saved) return;
         const container = containerRef.current;
         if (!container) return;
         const list = container.querySelector<HTMLElement>('.youtnote-plugin__notes-list');
@@ -323,7 +383,7 @@ export const YoutubePluginView: React.FC<YoutubePluginViewProps> = ({
                 });
             });
         });
-    }, []);
+    }, [scrollNoteUnderStrip]);
     const transcriptHeaderRef = useRef<HTMLDivElement>(null);
     const transcriptScrollTopButton = useTranscriptFloatingButton('chevron-up');
     const transcriptSyncFloatingButton = useTranscriptFloatingButton('locate-fixed');
@@ -928,6 +988,10 @@ export const YoutubePluginView: React.FC<YoutubePluginViewProps> = ({
             next.add(newNoteId);
             return next;
         });
+        // With the player pinned the editor's card is sticky, so it can sit in
+        // the viewport while its top half is behind the player; leaving the
+        // editor is where the list actually goes to the new note.
+        if (Platform.isMobile && settings.pinOnPhone) revealAfterEditRef.current = newNoteId;
         setEditingNoteId(newNoteId);
         setEditNoteBody('');
     };
@@ -967,6 +1031,7 @@ export const YoutubePluginView: React.FC<YoutubePluginViewProps> = ({
             next.add(newNoteId);
             return next;
         });
+        if (Platform.isMobile && settings.pinOnPhone) revealAfterEditRef.current = newNoteId;
         setEditingNoteId(newNoteId);
         setEditNoteBody('');
     };
@@ -1141,6 +1206,8 @@ export const YoutubePluginView: React.FC<YoutubePluginViewProps> = ({
 
     const deleteNote = (noteId: NoteId) => {
         if (readOnly || !renderMutationGuard()) return;
+        // Deleting the note that was just added leaves nothing to reveal.
+        if (revealAfterEditRef.current === noteId) revealAfterEditRef.current = null;
         onUpdateNotes(notes.filter(n => n.id !== noteId));
     };
 

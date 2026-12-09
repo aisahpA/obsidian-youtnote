@@ -1,4 +1,4 @@
-import { describe, expect, it, vi, beforeEach } from 'vitest';
+import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest';
 import { Platform, setIcon } from 'obsidian';
 import type { Note, Video } from '../types';
 import { calculateTotalWords, calculateTotalCharacters } from '../utils';
@@ -87,7 +87,7 @@ vi.mock('./MessageBoxes', () => ({
     showAISetupModal: vi.fn(),
 }));
 
-const { YoutubePluginView } = await import('./YoutnoteView');
+const { YoutubePluginView, NOTE_REVEAL_GAP } = await import('./YoutnoteView');
 const { TranscriptListItem: TranscriptListItemMock } = await import('./TranscriptListItem');
 const { __youtnoteTestHooks } = await import('react') as unknown as { __youtnoteTestHooks: TestHooks };
 
@@ -1368,5 +1368,230 @@ describe('note card hot zones', () => {
         expect(items).toHaveLength(3);
         const playing = items.filter(i => i.props!.isPlaying === true);
         expect(playing.length).toBeLessThanOrEqual(1);
+    });
+});
+
+describe('revealing a just-added note after editing (pinned player)', () => {
+    beforeEach(resetTestState);
+
+    const CONTAINER = 'youtnote-plugin__plugin-container';
+    function findNoteItems(tree: unknown): VNodeLike[] {
+        const items: VNodeLike[] = [];
+        const collect = (node: unknown) => {
+            if (Array.isArray(node)) { node.forEach(collect); return; }
+            if (!node || typeof node !== 'object') return;
+            const vnode = node as VNodeLike;
+            if (typeof vnode.props?.onSaveEdit === 'function' && typeof vnode.props?.onCancelEdit === 'function') items.push(vnode);
+            if (vnode.props?.children !== undefined) collect(vnode.props.children);
+        };
+        collect(tree);
+        return items;
+    }
+
+    function findAddButton(tree: unknown): VNodeLike {
+        const buttons: VNodeLike[] = [];
+        const collect = (node: unknown) => {
+            if (Array.isArray(node)) { node.forEach(collect); return; }
+            if (!node || typeof node !== 'object') return;
+            const vnode = node as VNodeLike;
+            if (vnode.type === 'button' && String(vnode.props?.className ?? '').includes('youtnote-plugin__add-note-btn')) buttons.push(vnode);
+            if (vnode.props?.children !== undefined) collect(vnode.props.children);
+        };
+        collect(tree);
+        expect(buttons).toHaveLength(1);
+        return buttons[0];
+    }
+
+    /**
+     * Container with the list in it: the strip is a sticky player ending at
+     * 150px (100px header + 50px of player), the new card starts 300px down
+     * the content, so scrolling to it means 300 - 150 - 8 = 142px of scrollTop.
+     */
+    function attachContainer(tree: unknown, opts: { cardTop?: number; existingNoteId?: string } = {}) {
+        const [containerEl] = collectByClass(tree, CONTAINER);
+        expect(containerEl).toBeDefined();
+        const bareRow = {
+            dataset: { noteId: opts.existingNoteId ?? 'missing' },
+            getBoundingClientRect: () => ({ top: 200, bottom: 260, height: 60 }),
+        };
+        const strip = {
+            // Page coordinates, like a sticky element: it does not move with
+            // the scroll.
+            getBoundingClientRect: () => ({ top: 0, bottom: 150, height: 150 }),
+            style: { position: 'sticky' } as unknown as CSSStyleDeclaration,
+            parentElement: null as unknown as HTMLElement,
+        };
+        // The outward walk from the player container: the player itself is not
+        // sticky, its card is (the layout that moved the tools row into it).
+        const player = { parentElement: strip as unknown as HTMLElement };
+        // Not a scroller (the page is), like the real list on a phone.
+        const list = { scrollHeight: 500, clientHeight: 600, querySelectorAll: () => [bareRow] };
+        const container = {
+            scrollTop: 50,
+            // The row's top in viewport pixels, so it moves with the scroll the
+            // way a real one does.
+            cardTop: opts.cardTop ?? 300,
+            getBoundingClientRect: () => ({ top: 0, bottom: 800, height: 800 }),
+            parentElement: null,
+            querySelector: (selector: string) => {
+                if (selector === '.youtnote-plugin__notes-list') return list;
+                if (selector === '.youtnote-plugin__player-container') return player;
+                // The view generates ids, so any note-id lookup is the new row.
+                if (selector.includes('data-note-id=')) {
+                    return {
+                        dataset: { noteId: selector.slice(selector.indexOf('"') + 1, selector.lastIndexOf('"')) },
+                        getBoundingClientRect: () => ({ top: container.cardTop - container.scrollTop, bottom: 0, height: 60 }),
+                    };
+                }
+                return null;
+            },
+        };
+        strip.parentElement = container as unknown as HTMLElement;
+        (containerEl.ref as { current: unknown }).current = container;
+        return container;
+    }
+
+    function flushFrames() {
+        // Two nested double-rAF passes: 1 + 2 + 2 callbacks unless each one is
+        // run as soon as it is queued.
+        for (let i = 0; i < 6; i += 1) {
+            const pending = rafQueue.splice(0);
+            pending.forEach(cb => cb(0));
+        }
+    }
+
+    let rafQueue: FrameRequestCallback[] = [];
+
+    beforeEach(() => {
+        rafQueue = [];
+        vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => {
+            rafQueue.push(cb);
+            return rafQueue.length;
+        });
+        // The reveal measures from the pinned strip, so the player card has to
+        // report itself as `position: sticky`.
+        vi.stubGlobal('window', {
+            getComputedStyle: (el: { style?: { position?: string } }) => ({ position: el?.style?.position ?? 'static' }),
+        });
+        // jsx-runtime hands component props the node renders from; marking it
+        // visible is what makes the view render the note list at all. The outer
+        // `resetTestState` already ran, so fill `values` in place instead of
+        // calling it again: it swaps in a new array and resets the cursors.
+        const hooks = testHooks();
+        // State slots in use order, up to and including `showTranscript`; the
+        // last one is "painted" so the list renders its notes unmounted.
+        hooks.values.length = 0;
+        hooks.values.push(
+            '', false, null, null, '', false, false, null, null,
+            null, false, null, {}, null, null, null, null, null, null,
+            null, null, null, null, null, null, null, null, false, null,
+            null, { painted: true },
+        );
+        // `expandedNotes` is read on every render, so its slot cannot be null.
+        hooks.values[11] = new Set();
+    });
+
+    afterEach(() => {
+        vi.unstubAllGlobals();
+        vi.restoreAllMocks();
+    });
+
+    it('scrolls to the new note when leaving its editor on a pinned phone', () => {
+        Platform.isMobile = true;
+        const { props } = makeProps({ notes: [], settings: { pinOnPhone: true } });
+        attachContainer(renderView(props));
+
+        // Every render is a fresh call on the same props, so the added note has
+        // to be written back where the real host keeps it.
+        const onClick = findAddButton(renderView(props)).props!.onClick as () => void;
+        props.onUpdateNotes.mockImplementation((next: Note[]) => {
+            (props as { notes: Note[] }).notes = next;
+        });
+        onClick();
+        const container = attachContainer(renderView(props));
+        expect(testHooksValues()[13]).toEqual(expect.any(String));
+
+        (findNoteItems(renderView(props))[0].props!.onCancelEdit as () => void)();
+        flushFrames();
+        // card top in content - strip bottom - gap
+        expect(container.scrollTop).toBe(300 - 150 - NOTE_REVEAL_GAP);
+    });
+
+    it('measures from the pinned card, not the player inside it', () => {
+        // The tools row moved into the player card, so the sticky box is the
+        // whole card: measuring the (now static) player stops short and the
+        // note lands behind it.
+        Platform.isMobile = true;
+        const { props } = makeProps({ notes: [], settings: { pinOnPhone: true } });
+        attachContainer(renderView(props));
+
+        const onClick = findAddButton(renderView(props)).props!.onClick as () => void;
+        props.onUpdateNotes.mockImplementation((next: Note[]) => {
+            (props as { notes: Note[] }).notes = next;
+        });
+        onClick();
+        const container = attachContainer(renderView(props));
+        // Re-point the player's sticky ancestor at a taller card (150 -> 230).
+        const player = container.querySelector('.youtnote-plugin__player-container') as unknown as { parentElement: unknown };
+        player.parentElement = {
+            parentElement: container,
+            getBoundingClientRect: () => ({ top: 0, bottom: 230, height: 230 }),
+            style: { position: 'sticky' },
+        };
+        (findNoteItems(renderView(props))[0].props!.onCancelEdit as () => void)();
+        flushFrames();
+        expect(container.scrollTop).toBe(300 - 230 - NOTE_REVEAL_GAP);
+    });
+
+    it('restores the old position when editing a note that was not just added', () => {
+        Platform.isMobile = true;
+        const existing = makeNote({ timestampSec: 30 });
+        const { props } = makeProps({ notes: [existing], settings: { pinOnPhone: true } });
+        let tree = renderView(props);
+        attachContainer(tree);
+
+        const [first] = findNoteItems(renderView(props));
+        expect(first).toBeDefined();
+        (first.props!.onStartEdit as (id: Note['id'], body: string) => void)(existing.id, existing.bodyMarkdown);
+        const container = attachContainer(renderView(props), { existingNoteId: existing.id });
+        const editing = findNoteItems(renderView(props)).find(item => item.props!.isEditing === true);
+        expect(editing).toBeDefined();
+
+        (editing!.props!.onCancelEdit as () => void)();
+        flushFrames();
+        // Back where the reader was: the anchor row (200px down) is put under
+        // the strip (150px), so 50px of upward scroll lands at 100.
+        expect(container.scrollTop).toBe(100);
+    });
+
+    it('keeps the old restore behaviour on an unpinned phone', () => {
+        Platform.isMobile = true;
+        const { props } = makeProps({ notes: [], settings: { pinOnPhone: false } });
+        attachContainer(renderView(props));
+
+        const onClick = findAddButton(renderView(props)).props!.onClick as () => void;
+        props.onUpdateNotes.mockImplementation((next: Note[]) => {
+            (props as { notes: Note[] }).notes = next;
+        });
+        onClick();
+        const container = attachContainer(renderView(props));
+        (findNoteItems(renderView(props))[0].props!.onCancelEdit as () => void)();
+        flushFrames();
+        // No reveal: the card was never anchored, so the saved scroll wins.
+        expect(container.scrollTop).toBe(50);
+    });
+
+    it('keeps the old restore behaviour on desktop', () => {
+        // The outer beforeEach leaves the phone on; desktop is this test's point.
+        Platform.isMobile = false;
+        const { props } = makeProps({ notes: [], settings: { pinOnPhone: true } });
+        attachContainer(renderView(props));
+
+        // Desktop has no sticky editor, so only the arrow gets clicked here.
+        const onClick = findAddButton(renderView(props)).props!.onClick as () => void;
+        onClick();
+        const container = attachContainer(renderView(props));
+        flushFrames();
+        expect(container.scrollTop).toBe(50);
     });
 });
