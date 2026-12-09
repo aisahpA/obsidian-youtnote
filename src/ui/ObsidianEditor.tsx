@@ -16,6 +16,86 @@ let cachedEditorView: typeof EditorView | null = null;
 let cachedKeymap: typeof keymap | null = null;
 
 /**
+ * Brings the editor into the part of the screen the user can actually see.
+ *
+ * `scrollIntoView` alone was not enough on a phone: it scrolled against the
+ * plugin's own scroll container, so the keyboard (which sits outside that
+ * container) still covered the text. This scrolls the editor's ancestors
+ * directly, and measures the visible band between the sticky player strip on
+ * top and the keyboard at the bottom.
+ */
+function revealEditor(el: HTMLElement, owner?: HTMLElement): void {
+    // On mobile the plugin container is its own scroll box
+    // (`.is-mobile .plugin-container { overflow-y: auto }`) and the player strip
+    // is position: sticky inside it, so the strip stays pinned at the top and
+    // the notes scroll *underneath* it. A sticky element still takes up its own
+    // space in the scroll content, so whatever covers the top of the screen is
+    // exactly how far the content has scrolled past the strip.
+    const scroller = (owner ?? el).closest<HTMLElement>('.youtnote-plugin__plugin-container');
+    const strip = scroller?.querySelector<HTMLElement>(':scope > .youtnote-plugin__player-container') ?? null;
+    const scrollTop = scroller?.scrollTop ?? 0;
+    const stripBottom = strip ? strip.getBoundingClientRect().bottom : 0;
+    const vv = activeWindow.visualViewport;
+    const bandTop = Math.max(0, Math.min(stripBottom, scrollTop));
+    const bandBottom = vv?.height ?? activeWindow.innerHeight;
+    const margin = 12;
+    // Leave one more screen line above the caret, so what was just typed stays
+    // in view once the line breaks.
+    const lead = margin * 3;
+
+    const rect = el.getBoundingClientRect();
+    // A caret is one line tall; a block element only has to have its top in view.
+    const tall = rect.height > 48;
+    const below = rect.top > bandBottom - margin;
+    const above = rect.top < bandTop + margin;
+    if (!below && !above) return;
+
+    let delta: number;
+    if (above) {
+        delta = rect.top - bandTop - margin - lead;
+    } else {
+        delta = rect.bottom - (bandBottom - margin - lead);
+    }
+    if (!delta) return;
+
+    const firstScrollable = (from: HTMLElement | null): HTMLElement | null => {
+        let node = from;
+        while (node && node !== activeDocument.body) {
+            const style = activeWindow.getComputedStyle(node);
+            if (/(auto|scroll)/.test(style.overflowY) && node.scrollHeight > node.clientHeight) return node;
+            node = node.parentElement;
+        }
+        return null;
+    };
+
+    const target = scroller && scroller.scrollHeight > scroller.clientHeight
+        ? scroller
+        : firstScrollable(el);
+    if (target) {
+        // Scrolling up is clamped at the content top, so the header stays put.
+        target.scrollBy({ top: delta });
+    } else {
+        activeWindow.scrollBy({ top: delta });
+        return;
+    }
+
+    // The keyboard animation changes the visual viewport while the first scroll
+    // is still being applied: correct once more after layout settles.
+    window.setTimeout(() => {
+        if (!el.isConnected) return;
+        const now = el.getBoundingClientRect();
+        const bottom = (activeWindow.visualViewport?.height ?? activeWindow.innerHeight) - margin;
+        const top = Math.max(0, Math.min(
+            strip && strip.isConnected ? strip.getBoundingClientRect().bottom : 0,
+            scroller?.scrollTop ?? 0
+        ));
+        if (now.top > bottom) {
+            target.scrollBy({ top: now.top - bottom + margin + lead });
+        }
+    }, 250);
+}
+
+/**
  * Creates a controller object that Obsidian's MarkdownEditor expects as its "owner".
  */
 function getMarkdownController(
@@ -160,6 +240,20 @@ export const ObsidianEditor: React.FC<ObsidianEditorProps> = ({ app, view, value
         editorInstanceRef.current = editor;
         editor.set(value || '');
 
+        // Keep the caret in the visible band while typing: the editor can grow
+        // past the screen, and then nothing else brings the caret back.
+        const onSelectionChange = () => {
+            if (!Platform.isMobile) return;
+            const sel = activeWindow.getSelection();
+            const anchor = sel?.anchorNode;
+            if (!anchor) return;
+            const caretEl = anchor.nodeType === Node.ELEMENT_NODE
+                ? (anchor as HTMLElement)
+                : (anchor.parentElement ?? container);
+            revealEditor(caretEl, container);
+        };
+        activeDocument.addEventListener('selectionchange', onSelectionChange);
+
         // Focus the editor with the caret at the end: editing a note is almost
         // always appending to it. editor.editor only forward-declares focus(),
         // so look up the real CodeMirror view through the DOM tile instead.
@@ -176,24 +270,28 @@ export const ObsidianEditor: React.FC<ObsidianEditorProps> = ({ app, view, value
             }
             // Scroll editor into view after a short delay to let layout settle
             if (Platform.isMobile) {
-                window.setTimeout(() => {
-                    container.scrollIntoView({ block: 'center', behavior: 'smooth' });
-                }, 100);
+                window.setTimeout(() => revealEditor(container.querySelector<HTMLElement>('.cm-content') ?? container, container), 100);
             }
         }, 50);
 
-        // On mobile, scroll into view when keyboard appears
-        const onKeyboardShow = () => {
-            container.scrollIntoView({ block: 'center', behavior: 'smooth' });
-        };
+        // The keyboard covers the bottom of the screen on mobile: reveal again
+        // once it is up, and again whenever the visual viewport shrinks.
+        const onKeyboardShow = () => revealEditor(container);
+        const vv = activeWindow.visualViewport;
+        const onViewportResize = () => revealEditor(container);
 
         if (Platform.isMobile) {
             activeWindow.addEventListener('keyboardDidShow', onKeyboardShow);
+            activeWindow.addEventListener('keyboardDidHide', onKeyboardShow);
+            vv?.addEventListener('resize', onViewportResize);
         }
 
         return () => {
+            activeDocument.removeEventListener('selectionchange', onSelectionChange);
             if (Platform.isMobile) {
                 activeWindow.removeEventListener('keyboardDidShow', onKeyboardShow);
+                activeWindow.removeEventListener('keyboardDidHide', onKeyboardShow);
+                vv?.removeEventListener('resize', onViewportResize);
 
                 if (view.activeEditor === controller) {
                     view.activeEditor = null;

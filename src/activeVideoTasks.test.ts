@@ -301,7 +301,6 @@ describe('YoutnotePlugin AI task workflow', () => {
             singleExpandMode: true,
             persistExpandedState: false,
             newLineTrigger: 'shift+enter',
-            noteLayout: 'timeline',
             openExportedFile: true,
             showNoteStats: true,
             switchToNotesAfterTranscriptNote: false,

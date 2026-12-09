@@ -1,6 +1,6 @@
 import { App, PluginSettingTab, SecretComponent, Setting } from "obsidian";
 import YoutnotePlugin from "./main";
-import { AISettings, NoteLayout, PluginSettings } from "./types";
+import { AISettings, PluginSettings } from "./types";
 import { AIProviderError } from "./ai/types";
 import { getAIErrorPresentation } from "./ai/errorPresentation";
 import { showYoutnoteNotice } from "./notices";
@@ -12,7 +12,6 @@ export const DEFAULT_SETTINGS: PluginSettings = {
 	autoplayOnVideoSelect: false,
 	autoplayOnCaptionSelect: false,
 	singleExpandMode: true,
-	noteLayout: 'timeline',
 	newLineTrigger: 'shift+enter',
 	persistExpandedState: false,
 	openExportedFile: true,
@@ -94,7 +93,6 @@ export function mergePluginSettings(raw: unknown): PluginSettings {
 		: source.autoplayOnNoteSelect === true;
 	merged.autoplayOnVideoSelect = source.autoplayOnVideoSelect === true;
 	merged.rememberPlaybackPosition = source.rememberPlaybackPosition === true;
-	merged.noteLayout = source.noteLayout === 'compact' ? 'compact' : 'timeline';
 	merged.ai = mergeAISettings(source.ai);
 	return merged;
 }
@@ -164,7 +162,7 @@ interface ToggleDef {
 	key: ToggleKey;
 }
 
-type DropdownKey = keyof Pick<PluginSettings, 'newLineTrigger' | 'noteLayout'>;
+type DropdownKey = keyof Pick<PluginSettings, 'newLineTrigger'>;
 
 interface DropdownDef {
 	kind: 'dropdown';
@@ -181,10 +179,7 @@ interface DropdownDef {
 function assignDropdownSetting(settings: PluginSettings, key: DropdownKey, value: string): void {
 	if (key === 'newLineTrigger') {
 		settings.newLineTrigger = value === 'enter' ? 'enter' : 'shift+enter';
-		return;
 	}
-	const layout: NoteLayout = value === 'compact' ? 'compact' : 'timeline';
-	settings.noteLayout = layout;
 }
 
 interface CustomDef {
@@ -253,16 +248,6 @@ const SETTING_DEFINITIONS: SettingGroupDef[] = [
 				name: 'Single expand mode',
 				desc: 'Only allow one note to be expanded at a time. Expanding a note will collapse others.',
 				key: 'singleExpandMode',
-			},
-			{
-				kind: 'dropdown',
-				name: 'Note layout',
-				desc: 'How notes are listed. Timeline shows a two-line card with the timestamp in its own rail; compact keeps each note on one line.',
-				key: 'noteLayout',
-				options: {
-					'timeline': 'Timeline (two lines)',
-					'compact': 'Compact (one line)',
-				},
 			},
 			{
 				kind: 'dropdown',

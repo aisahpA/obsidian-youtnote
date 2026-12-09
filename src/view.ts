@@ -6,6 +6,8 @@ import { AlertModal, ExportOptionsModal, promptLegacyConversionDecision } from '
 import type { LegacyConversionDecision } from './ui/MessageBoxes';
 import { Video, Note, VideoId, ExportOptions } from './types';
 import type { VideoSelectionRequest, VideoSelectionSource } from './types';
+import { loadUiPreferences, saveUiPreferences } from './uiPreferences';
+import type { UiPreferences } from './uiPreferences';
 import type { AIGenerationDialogOptions } from './types';
 import {
     CURRENT_FORMAT_VERSION,
@@ -67,6 +69,8 @@ export class YoutnoteView extends TextFileView {
     activeVideoId: VideoId | null = null;
     videoSelectionRequest: VideoSelectionRequest | null = null;
     private selectionSequence = 0;
+    /** Presentation of the notes list: per device, never written to data.json. */
+    private uiPreferences: UiPreferences = loadUiPreferences();
     private document: YoutnoteDocument | null = null;
     private writeMode: YoutnoteWriteMode = 'blocked';
     private latestSource = '';
@@ -666,6 +670,17 @@ export class YoutnoteView extends TextFileView {
         this.requestSave();
     };
 
+    /**
+     * The list layout lives in the settings tab, which is several taps away on a
+     * phone. The list header gets a button that flips the same setting and
+     * renders at once, so switching density never leaves the notes pane.
+     */
+    handleChangeUiPreferences = (next: UiPreferences) => {
+        this.uiPreferences = next;
+        saveUiPreferences(next);
+        this.render();
+    };
+
     handleSetActiveVideoId = (id: VideoId | null, source: VideoSelectionSource = 'automatic') => {
         this.videoSelectionRequest = { id, source, sequence: ++this.selectionSequence };
         this.activeVideoId = id;
@@ -813,6 +828,8 @@ export class YoutnoteView extends TextFileView {
                 setActiveVideoId: this.handleSetActiveVideoId,
                 onUpdateVideos: this.handleUpdateVideos,
                 onUpdateNotes: this.handleUpdateNotes,
+                uiPreferences: this.uiPreferences,
+                onChangeUiPreferences: this.handleChangeUiPreferences,
                 onExportSingleVideo: this.handleExportSingleVideo,
                 onExportAllVideos: this.handleExportAllVideos,
                 onFetchTranscript: this.handleFetchTranscript,

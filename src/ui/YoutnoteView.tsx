@@ -6,6 +6,8 @@ import { YouTubeIframeAdapter } from '../PlayerAdapter';
 import { PlaybackPositionMemory, seekToSelection } from '../playback';
 import { VideoId, NoteId, Video, Note, TranscriptEntry } from '../types';
 import type { VideoSelectionRequest } from '../types';
+import { DENSITY_ICONS, DENSITY_LABELS, cycleNoteDensity, loadUiPreferences, saveUiPreferences } from '../uiPreferences';
+import type { UiPreferences } from '../uiPreferences';
 import { VideoListItem } from './VideoListItem';
 import { NoteListItem } from './NoteListItem';
 import { TranscriptListItem } from './TranscriptListItem';
@@ -76,6 +78,8 @@ export const YoutubePluginView: React.FC<YoutubePluginViewProps> = ({
     setActiveVideoId,
     onUpdateVideos,
     onUpdateNotes,
+    uiPreferences: uiPreferencesProp,
+    onChangeUiPreferences: onChangeUiPreferencesProp,
     onExportSingleVideo,
     onExportAllVideos,
     videoTaskState,
@@ -133,6 +137,24 @@ export const YoutubePluginView: React.FC<YoutubePluginViewProps> = ({
 
     const activeTranscript = useMemo(() => activeVideo?.transcript ?? [], [activeVideo]);
     const hasTranscript = activeTranscript.length > 0;
+
+    /**
+     * Which note is being played right now.
+     *
+     * This is a read-only consequence of the playback position, not a
+     * selection: it is the last timestamped note at or before the playhead, and
+     * it only runs while the video is actually going. Clicking a note never
+     * changes it, so reading a note and playing a note never fight each other.
+     */
+    const [playheadSec, setPlayheadSec] = useState<number | null>(null);
+    const playingNoteId = useMemo(() => {
+        if (playheadSec === null) return null;
+        let candidate: Note | null = null;
+        for (const note of activeVideoTimestampedNotes) {
+            if (note.timestampSec <= playheadSec) candidate = note;
+        }
+        return candidate?.id ?? null;
+    }, [playheadSec, activeVideoTimestampedNotes]);
     const transcriptUseHours = transcriptUsesHours(activeTranscript, maxDuration);
     const filteredTranscript = useMemo(() => {
         const q = searchQuery.trim().toLowerCase();
@@ -188,6 +210,13 @@ export const YoutubePluginView: React.FC<YoutubePluginViewProps> = ({
     const [expandedNotes, setExpandedNotes] = useState<Set<NoteId>>(new Set());
     
     // State for active/highlighted note (last note that triggered a seek)
+    // Missing values fall back to the per-device defaults so an embedder that
+    // has not been updated yet still renders a usable list.
+    const uiPreferences: UiPreferences = uiPreferencesProp ?? loadUiPreferences();
+    const onChangeUiPreferences = onChangeUiPreferencesProp ?? ((next: UiPreferences) => {
+        saveUiPreferences(next);
+    });
+
     const [activeNoteId, setActiveNoteId] = useState<NoteId | null>(null);
     
     // State for newly created note (to trigger scroll into view)
@@ -612,6 +641,36 @@ export const YoutubePluginView: React.FC<YoutubePluginViewProps> = ({
         };
     }, [showTranscript, hasTranscript, activeTranscript, activeVideoId, isPlayerReady]);
 
+    // The playing highlight follows playback even when the transcript is closed
+    useEffect(() => {
+        const adapter = playerAdapterRef.current;
+        if (!adapter || !adapter.isReady()) {
+            return;
+        }
+
+        // The adapter caches the player state (1 = playing, 2 = paused) and
+        // refreshes it from the iframe's state changes.
+        const YT_STATE_PLAYING = 1;
+        let isActive = true;
+        const sync = (currentTime: number) => {
+            if (!isActive) return;
+            void adapter.getPlayerState().then(state => {
+                if (!isActive) return;
+                // A paused player keeps its position but plays nothing: no note
+                // is "being played" then, and the list goes back to neutral.
+                setPlayheadSec(state === YT_STATE_PLAYING ? currentTime : null);
+            });
+        };
+
+        void adapter.getCurrentTime().then(sync);
+        const unsubscribe = adapter.subscribeToTimeUpdates(sync);
+
+        return () => {
+            isActive = false;
+            unsubscribe();
+        };
+    }, [activeVideoId, isPlayerReady]);
+
     const seekToTimestamp = useCallback(async (timestampSec: number, selection: 'note' | 'caption') => {
         await seekToSelection(playerAdapterRef.current, timestampSec, selection, settings);
     }, [settings.autoplayOnNoteSelect, settings.autoplayOnCaptionSelect]);
@@ -622,50 +681,17 @@ export const YoutubePluginView: React.FC<YoutubePluginViewProps> = ({
     }, [activeVideoId, setActiveVideoId]);
 
     /**
-     * Mirrors the floating transcript buttons: a touch or pen tap only acts on
-     * the note when it was armed by its own pointerdown. WebKit fires
-     * contextmenu after touchend, so the hold itself has to be bounded in time
-     * as well: a click that arrives long after the press is a long press, and
-     * opening the menu while also collapsing the card left the two disagreeing.
-     * Mouse clicks are not context-menu predecessors on desktop and pass as is.
+     * Body click: read the note in place.
+     *
+     * Only the read state changes here. The playing highlight is driven by the
+     * playback position, so clicking the text never moves the video, never
+     * selects the note, and never reorders or scrolls the list: reading and
+     * playing are two independent states and the row stays where it is.
      */
-    const NOTE_TAP_MAX_DURATION_MS = 700;
-    const armedNoteTapRef = useRef<{ pointerId: number; at: number } | null>(null);
-
-    const handleNotePointerDown = (e: React.PointerEvent) => {
-        if (e.button !== 0) return;
-        // Buttons in the card act on their own; they must not arm the card
-        if ((e.target as HTMLElement).closest('button, input, a, [contenteditable="true"]')) return;
-        const pointerType = e.pointerType;
-        armedNoteTapRef.current = pointerType && pointerType !== 'mouse'
-            ? { pointerId: e.pointerId, at: Date.now() }
-            : null;
-    };
-
-    const allowNotePrimaryClick = (e: React.MouseEvent) => {
-        if (e.button !== 0) return false;
-        const pointerType = (e.nativeEvent as PointerEvent).pointerType;
-        if (!pointerType || pointerType === 'mouse') return true;
-        const armed = armedNoteTapRef.current;
-        armedNoteTapRef.current = null;
-        return armed !== null && Date.now() - armed.at < NOTE_TAP_MAX_DURATION_MS;
-    };
-
-    const handleNoteClick = async (e: React.MouseEvent, noteId: NoteId, timestampSec: number) => {
-        // Prevent clicking if we're clicking an action button inside the note
-        if ((e.target as HTMLElement).closest('.youtnote-plugin__timestamp-editor')) return;
-
-        // A pen or a long press can still deliver a primary click; those open
-        // the menu instead of folding the card and moving the video.
-        if (!allowNotePrimaryClick(e)) return;
-
-        // A left click on the note body never starts editing; that is the
-        // double click. Clicking again while editing keeps the note open, so
-        // the caret is not thrown away by a stray click.
+    const handleNoteToggleExpand = (e: React.MouseEvent, noteId: NoteId) => {
+        e.stopPropagation();
         if (isEditingNote(noteId)) return;
 
-        const wasExpanded = expandedNotes.has(noteId);
-        // Toggle expand state
         setExpandedNotes(prev => {
             const next = new Set(prev);
             if (next.has(noteId)) {
@@ -678,20 +704,16 @@ export const YoutubePluginView: React.FC<YoutubePluginViewProps> = ({
             }
             return next;
         });
+        // The mark follows the click, one row at a time, and folding does not
+        // take it away: the row you last touched is still the row you last
+        // touched, open or closed.
+        setActiveNoteId(noteId);
+    };
 
-        // Collapsing the note that is already selected also clears the
-        // highlight; otherwise a note stayed highlighted until another one was
-        // picked and there was no way back to a neutral list.
-        if (wasExpanded && activeNoteId === noteId) {
-            setActiveNoteId(null);
-        } else {
-            setActiveNoteId(noteId);
-        }
-
-        // General notes have no timestamp — do not seek the player
+    /** Timestamp block click: play from this note. General notes have no timestamp. */
+    const handleNoteSeek = async (noteId: NoteId, timestampSec: number) => {
         if (timestampSec === -1) return;
-
-        // Handle video playback - PlayerAdapter.seek() has internal waiting logic
+        setActiveNoteId(noteId);
         await seekToTimestamp(timestampSec, 'note');
     };
 
@@ -712,7 +734,17 @@ export const YoutubePluginView: React.FC<YoutubePluginViewProps> = ({
      * Double click opens the note and its editor in one step: a compact row is
      * a single line, so editing it without expanding would fight the layout.
      */
+    /**
+     * A note is open in the editor. On mobile that editor takes the screen, so
+     * the player must not sit on top of it full size: the CSS classes below
+     * shrink the existing player to a strip and pin the editor under it.
+     */
+    const isFocusEditing = Platform.isMobile && editingNoteId !== null;
+
     const handleStartEdit = (noteId: NoteId, body: string) => {
+        // Editing is the strongest form of "this is the row I am on"; leaving
+        // it must not leave a stale mark on a row the reader has moved past.
+        setActiveNoteId(noteId);
         setExpandedNotes(prev => {
             const next = new Set(prev);
             if (settings.singleExpandMode) next.clear();
@@ -902,6 +934,12 @@ export const YoutubePluginView: React.FC<YoutubePluginViewProps> = ({
             setEditingNoteId(null);
         }
     };
+
+    /** Leaves editing without writing: the original text stays untouched. */
+    const cancelNoteEdit = useCallback(() => {
+        setEditingNoteId(null);
+        setEditNoteBody('');
+    }, []);
 
     const handleTimestampChange = (value: string) => {
         setEditTimestampValue(value);
@@ -1467,6 +1505,9 @@ export const YoutubePluginView: React.FC<YoutubePluginViewProps> = ({
                     'youtnote-plugin__iframe-sticky': isStickyEnabled,
                     'youtnote-plugin__is-resizing': isResizing,
                     'youtnote-plugin__disabled': !isPlayerReady,
+                    // While a note is being edited the player shrinks to a strip
+                    // instead of being replaced by a second (reloading) copy.
+                    'youtnote-plugin__focus-editing': isFocusEditing,
                 })}
             >
             {/* On mobile, player is hoisted out of video-pane as a stable direct flex child
@@ -1663,32 +1704,82 @@ export const YoutubePluginView: React.FC<YoutubePluginViewProps> = ({
                         )}
                     </div>
                     {isMobile && noteStats}
-                    {activeVideoId && ((!showTranscript && activeVideoNotes.length > 0) || (showTranscript && hasTranscript)) && (
-                        <div className="youtnote-plugin__note-search-container">
-                            <input
-                                className="youtnote-plugin__note-search-input"
-                                placeholder={showTranscript ? 'Search transcript...' : 'Search notes...'}
-                                value={searchQuery}
-                                onChange={(e) => setSearchQuery(e.target.value)}
-                                onKeyDown={(e) => {
-                                    // Prevent editor shortcuts from being hijacked
-                                    e.stopPropagation();
-                                }}
-                                aria-label={showTranscript ? 'Search transcript' : 'Search notes'}
-                            />
-                            {searchQuery && (
-                                <button
-                                    ref={(el) => {
-                                        if (el) {
-                                            el.empty();
-                                            setIcon(el, 'x');
-                                        }
-                                    }}
-                                    className="clickable-icon youtnote-plugin__note-search-clear"
-                                    onClick={() => setSearchQuery('')}
-                                    aria-label="Clear search"
-                                />
+                    {activeVideoId && !showTranscript && (
+                        <div className="youtnote-plugin__note-tool-row">
+                            {activeVideoNotes.length > 0 && (
+                                <div className="youtnote-plugin__note-search-container">
+                                    <input
+                                        className="youtnote-plugin__note-search-input"
+                                        placeholder="Search notes..."
+                                        value={searchQuery}
+                                        onChange={(e) => setSearchQuery(e.target.value)}
+                                        onKeyDown={(e) => {
+                                            // Prevent editor shortcuts from being hijacked
+                                            e.stopPropagation();
+                                        }}
+                                        aria-label="Search notes"
+                                    />
+                                    {searchQuery && (
+                                        <button
+                                            ref={(el) => {
+                                                if (el) {
+                                                    el.empty();
+                                                    setIcon(el, 'x');
+                                                }
+                                            }}
+                                            className="clickable-icon youtnote-plugin__note-search-clear"
+                                            onClick={() => setSearchQuery('')}
+                                            aria-label="Clear search"
+                                        />
+                                    )}
+                                </div>
                             )}
+                            {/* Density is the visible half of the list's look, so it
+                                lives next to the search box rather than behind the
+                                settings tab. It is per device, never in data.json. */}
+                            <button
+                                ref={(el) => {
+                                    if (el) {
+                                        el.empty();
+                                        setIcon(el, DENSITY_ICONS[uiPreferences.density]);
+                                    }
+                                }}
+                                className="youtnote-plugin__note-tool-btn"
+                                onClick={() => {
+                                    const density = cycleNoteDensity(uiPreferences.density);
+                                    onChangeUiPreferences({ ...uiPreferences, density });
+                                }}
+                                aria-label={`Density: ${DENSITY_LABELS[uiPreferences.density]}`}
+                            />
+                        </div>
+                    )}
+                    {activeVideoId && showTranscript && hasTranscript && (
+                        <div className="youtnote-plugin__note-tool-row">
+                            <div className="youtnote-plugin__note-search-container">
+                                <input
+                                    className="youtnote-plugin__note-search-input"
+                                    placeholder="Search transcript..."
+                                    value={searchQuery}
+                                    onChange={(e) => setSearchQuery(e.target.value)}
+                                    onKeyDown={(e) => {
+                                        e.stopPropagation();
+                                    }}
+                                    aria-label="Search transcript"
+                                />
+                                {searchQuery && (
+                                    <button
+                                        ref={(el) => {
+                                            if (el) {
+                                                el.empty();
+                                                setIcon(el, 'x');
+                                            }
+                                        }}
+                                        className="clickable-icon youtnote-plugin__note-search-clear"
+                                        onClick={() => setSearchQuery('')}
+                                        aria-label="Clear search"
+                                    />
+                                )}
+                            </div>
                         </div>
                     )}
                 </div>
@@ -1751,7 +1842,8 @@ export const YoutubePluginView: React.FC<YoutubePluginViewProps> = ({
                         // The timestamp spine only makes sense when timestamped notes are listed
                         'has-timeline': filteredVideoNotes.some(note => note.isGeneral !== true && note.timestampSec !== -1),
                         // Compact layout: one line per note, see --youtnote-note-layout
-                        'is-compact': settings.noteLayout === 'compact',
+                        'is-compact': uiPreferences.style === 'compact',
+                        [`is-density-${uiPreferences.density}`]: true,
                     })}
                 >
                     {filteredVideoNotes.map(note => (
@@ -1770,6 +1862,7 @@ export const YoutubePluginView: React.FC<YoutubePluginViewProps> = ({
                                 note={note}
                             isExpanded={expandedNotes.has(note.id)}
                             isActive={activeNoteId === note.id}
+                            isPlaying={playingNoteId === note.id}
                             isEditing={!readOnly && editingNoteId === note.id}
                             readOnly={readOnly}
                             editingTimestampId={editingTimestampId}
@@ -1779,12 +1872,13 @@ export const YoutubePluginView: React.FC<YoutubePluginViewProps> = ({
                             maxDuration={activeVideo?.durationSec || 0}
                             newLineTrigger={settings.newLineTrigger}
                             isGeneral={note.isGeneral === true || note.timestampSec === -1}
-                            onToggleExpand={(e, noteId, ts) => { void handleNoteClick(e, noteId, ts); }}
-                            onPrimaryPointerDown={handleNotePointerDown}
-                            onMenuOpened={() => { armedNoteTapRef.current = null; }}
+                            onToggleExpand={(e, noteId) => { handleNoteToggleExpand(e, noteId); }}
+                            onSeek={(noteId, ts) => { void handleNoteSeek(noteId, ts); }}
+                            onMenuOpened={() => {}}
                             onSelect={(noteId, ts) => { void handleNoteSelect(noteId, ts); }}
                             onStartEdit={(noteId, body) => { handleStartEdit(noteId, body); }}
                             onSaveEdit={saveNoteEdit}
+                            onCancelEdit={cancelNoteEdit}
                             onBodyChange={setEditNoteBody}
                             onStartTimestampEdit={(noteId, value) => { setEditingTimestampId(noteId); setEditTimestampValue(value); }}
                             onSaveTimestampEdit={(noteId) => { void saveTimestampEdit(noteId); }}

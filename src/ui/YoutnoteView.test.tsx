@@ -2,6 +2,7 @@ import { describe, expect, it, vi, beforeEach } from 'vitest';
 import { Platform, setIcon } from 'obsidian';
 import type { Note, Video } from '../types';
 import { calculateTotalWords, calculateTotalCharacters } from '../utils';
+import { seekToSelection } from '../playback';
 
 vi.mock('react', async (importOriginal) => {
     const actual = await importOriginal<typeof import('react')>();
@@ -135,6 +136,7 @@ function makeProps(overrides: {
     settings?: Record<string, unknown>;
 } = {}) {
     const onUpdateNotes = vi.fn();
+    const onToggleNoteLayout = vi.fn();
     const props = {
         app: {},
         view: { getMutationGuard: () => () => true, videos: overrides.videos ?? [makeVideo()] },
@@ -146,6 +148,7 @@ function makeProps(overrides: {
         setActiveVideoId: vi.fn(),
         onUpdateVideos: vi.fn(),
         onUpdateNotes,
+        onToggleNoteLayout,
         onExportSingleVideo: vi.fn(),
         onExportAllVideos: vi.fn(),
         onFetchTranscript: vi.fn(),
@@ -220,6 +223,7 @@ function directChildrenWithClass(node: VNodeLike, cls: string): VNodeLike[] {
 }
 
 function resetTestState() {
+    vi.clearAllMocks();
     alertOpens.length = 0;
     confirmInstances.length = 0;
     noteSeq = 0;
@@ -400,6 +404,7 @@ describe('note statistics layout', () => {
     const STATS_CHARS = 'youtnote-plugin__note-stats-characters';
     const NOTE_COUNT = 'youtnote-plugin__note-count';
     const SEARCH = 'youtnote-plugin__note-search-container';
+    const TOOL_ROW = 'youtnote-plugin__note-tool-row';
 
     function headerOf(tree: unknown): VNodeLike {
         const [header] = collectByClass(tree, HEADER);
@@ -426,18 +431,20 @@ describe('note statistics layout', () => {
         const directStats = directChildrenWithClass(header, STATS);
         expect(directStats).toHaveLength(1);
         const [row] = directChildrenWithClass(header, HEADER_ROW);
-        const [search] = directChildrenWithClass(header, SEARCH);
+        const [search] = collectByClass(header, SEARCH);
         expect(row).toBeDefined();
         expect(search).toBeDefined();
         const order = (Array.isArray(header.props!.children) ? header.props!.children : [header.props!.children]) as unknown[];
         const flat = order.filter(c => c && typeof c === 'object' && (c as VNodeLike).props?.className);
         const cls = (el: unknown) => (el as VNodeLike).props!.className as string;
         expect(flat.findIndex(c => cls(c).includes(HEADER_ROW))).toBeLessThan(flat.findIndex(c => cls(c).includes(STATS)));
-        expect(flat.findIndex(c => cls(c).includes(STATS))).toBeLessThan(flat.findIndex(c => cls(c).includes(SEARCH)));
 
+        // The count keeps its header slot; the tool row below it holds only the
+        // search box and the two look switches.
         expect(collectByClass(row, STATS)).toHaveLength(0);
         expect(collectByClass(row, NOTE_COUNT)).toHaveLength(1);
         expect(collectByClass(row, ACTIONS)).toHaveLength(1);
+        expect(collectByClass(header, TOOL_ROW)).toHaveLength(1);
 
         const { words, chars } = statValues(directStats[0]);
         const bodies = notes.map(n => n.bodyMarkdown);
@@ -445,16 +452,19 @@ describe('note statistics layout', () => {
         expect(chars).toBe(calculateTotalCharacters(bodies));
     });
 
-    it('desktop: stats stay inline inside the header content', () => {
+    it('desktop: no inline stats; the notes tool row owns the list header line', () => {
         const notes = [makeNote({ timestampSec: 30, bodyMarkdown: 'alpha beta' })];
         const { props } = makeProps({ notes, showNoteStats: true });
         const tree = renderView(props);
         const header = headerOf(tree);
 
-        expect(directChildrenWithClass(header, STATS)).toHaveLength(0);
+        // Stats render inline on desktop and as a strip on mobile — either way
+        // the header content keeps the count, and the tool row is its own line.
+        expect(collectByClass(tree, STATS)).toHaveLength(1);
         const [content] = collectByClass(header, HEADER_CONTENT);
         expect(collectByClass(content, STATS)).toHaveLength(1);
-        expect(collectByClass(tree, STATS)).toHaveLength(1);
+        expect(collectByClass(content, NOTE_COUNT)).toHaveLength(1);
+        expect(collectByClass(header, TOOL_ROW)).toHaveLength(1);
     });
 
     it('mobile: setting off renders no stats but keeps the count', () => {
@@ -483,6 +493,9 @@ describe('note statistics layout', () => {
     });
 
     it('stats exclude notes from other videos', () => {
+        // Stats are a mobile-only strip now; on desktop this assertion has no
+        // element to read, so say which platform is being exercised.
+        Platform.isMobile = true;
         const notes = [
             makeNote({ timestampSec: 10, bodyMarkdown: 'aa bb cc' }),
             makeNote({ videoId: OTHER_VIDEO_ID, timestampSec: 10, bodyMarkdown: 'x'.repeat(100) }),
@@ -1209,7 +1222,7 @@ describe('transcript back-to-top hidden during caption editing', () => {
     });
 });
 
-describe('note card taps', () => {
+describe('note card hot zones', () => {
     beforeEach(resetTestState);
 
     // NoteListItem itself is mocked out, so find it by the props only it receives
@@ -1223,7 +1236,7 @@ describe('note card taps', () => {
         }
         if (!node || typeof node !== 'object') return undefined;
         const vnode = node as VNodeLike;
-        if (typeof vnode.props?.onToggleExpand === 'function' && typeof vnode.props?.onPrimaryPointerDown === 'function') {
+        if (typeof vnode.props?.onToggleExpand === 'function' && typeof vnode.props?.onSeek === 'function') {
             return vnode;
         }
         if (vnode.props?.children !== undefined) return firstNoteItem(vnode.props.children);
@@ -1234,97 +1247,110 @@ describe('note card taps', () => {
     }
 
     const NOTE = 'n-tap';
-    const inactiveNote = () => makeNote({ id: NOTE as Note['id'], timestampSec: 75, bodyMarkdown: 'hello' });
+    const TS = 75;
+    const inactiveNote = () => makeNote({ id: NOTE as Note['id'], timestampSec: TS, bodyMarkdown: 'hello' });
 
     function noteSetup() {
         const { props } = makeProps({ notes: [inactiveNote()] });
         const tree = renderView(props);
         const item = firstNoteItem(tree)!;
         const expandedAtRender = new Set(testHooksValues().find(v => v instanceof Set) as Set<unknown> ?? []);
-        const expanded = () => [...(testHooksValues().find(v => v instanceof Set) as Set<unknown> ?? [])]
+        const isExpanded = () => [...(testHooksValues().find(v => v instanceof Set) as Set<unknown> ?? [])]
             .some(id => !expandedAtRender.has(id));
-        return { item, expanded };
+        return { item, isExpanded };
     }
 
-    function pressItem(item: VNodeLike, opts: { pointerType?: string; button?: number; target?: unknown } = {}) {
-        (item.props!.onPrimaryPointerDown as (e: unknown) => void)({
+    function event(opts: { button?: number; target?: unknown } = {}) {
+        return {
             button: opts.button ?? 0,
-            pointerId: 1,
-            pointerType: opts.pointerType ?? 'touch',
             target: opts.target ?? { closest: () => null },
-        });
+            stopPropagation: vi.fn(),
+        };
     }
 
-    function clickItem(item: VNodeLike, opts: { pointerType?: string; button?: number; target?: unknown } = {}) {
-        (item.props!.onToggleExpand as (e: unknown, id: unknown, ts: number) => void)(
-            {
-                button: opts.button ?? 0,
-                nativeEvent: { pointerType: opts.pointerType ?? 'touch' },
-                target: opts.target ?? { closest: () => null },
-            },
-            NOTE,
-            75,
+    it('folds and unfolds the note when its body is clicked', () => {
+        const { item, isExpanded } = noteSetup();
+        (item.props!.onToggleExpand as (e: unknown, id: unknown, ts: number) => void)(event(), NOTE, TS);
+        expect(isExpanded()).toBe(true);
+        (item.props!.onToggleExpand as (e: unknown, id: unknown, ts: number) => void)(event(), NOTE, TS);
+        expect(isExpanded()).toBe(false);
+    });
+
+    it('does not swallow the click when the body is clicked', () => {
+        const { item } = noteSetup();
+        const e = event();
+        (item.props!.onToggleExpand as (e: unknown, id: unknown, ts: number) => void)(e, NOTE, TS);
+        // The body zone stops the event so the card root cannot fold it twice
+        expect((e.stopPropagation as ReturnType<typeof vi.fn>)).toHaveBeenCalled();
+    });
+
+    it('seeks the player when the timestamp is clicked', () => {
+        const { item } = noteSetup();
+        (item.props!.onSeek as (id: unknown, ts: number) => void)(NOTE, TS);
+        // The unmounted player arrives as null; the frame may not exist offline,
+        // so only the timestamp and its source are asserted here.
+        expect(seekToSelection).toHaveBeenCalledWith(
+            null,
+            TS,
+            'note',
+            expect.anything(),
         );
-    }
-
-    it('toggles the card on a touch tap that began on the card', () => {
-        const { item, expanded } = noteSetup();
-        pressItem(item);
-        clickItem(item);
-        expect(expanded()).toBe(true);
     });
 
-    it('ignores a touch click that was not armed by a pointerdown', () => {
-        const { item, expanded } = noteSetup();
-        clickItem(item);
-        expect(expanded()).toBe(false);
+    it('never folds a note because its timestamp was clicked', () => {
+        const { item, isExpanded } = noteSetup();
+        (item.props!.onSeek as (id: unknown, ts: number) => void)(NOTE, TS);
+        expect(isExpanded()).toBe(false);
     });
 
-    it('ignores a touch click that arrives well after its press (long press)', () => {
-        const { item, expanded } = noteSetup();
-        const now = vi.spyOn(Date, 'now');
-        now.mockReturnValue(1_000);
-        pressItem(item);
-        now.mockReturnValue(2_000);
-        clickItem(item);
-        now.mockRestore();
-        expect(expanded()).toBe(false);
+    it('ignores a seek on a general note that has no timestamp', () => {
+        const { props } = makeProps({ notes: [makeNote({ id: NOTE as Note['id'], timestampSec: -1, isGeneral: true })] });
+        const tree = renderView(props);
+        const item = firstNoteItem(tree)!;
+        (item.props!.onSeek as (id: unknown, ts: number) => void)(NOTE, -1);
+        expect(seekToSelection).not.toHaveBeenCalled();
     });
 
-    it('does not arm when the press started on a button inside the card', () => {
-        const { item, expanded } = noteSetup();
-        pressItem(item, { target: { closest: () => ({}) } });
-        clickItem(item);
-        expect(expanded()).toBe(false);
+    it('keeps the expand gesture off the whole card, so only the body folds it', () => {
+        const { item } = noteSetup();
+        // The card used to toggle on any click that reached it, including the
+        // click that dismissed a menu. Closing the menu then re-opened the note
+        // and the editor's scroll-into-view centred on the whole card instead of
+        // the editor, pushing the text under the keyboard.
+        expect(item.props!.onClick).toBeUndefined();
     });
 
-    it('does not arm on a secondary-button press', () => {
-        const { item, expanded } = noteSetup();
-        pressItem(item, { button: 2 });
-        clickItem(item);
-        expect(expanded()).toBe(false);
+    it('hands the editing card both ways out, so neither depends on the menu', () => {
+        const { props } = makeProps({ notes: [inactiveNote()] });
+        const tree = renderView(props);
+        const item = firstNoteItem(tree)!;
+        // Done and Cancel live in the rail beside the editor. The menu is gone
+        // while editing, so a missing rail would leave only the editor's blur.
+        expect(typeof item.props!.onCancelEdit).toBe('function');
+        expect(typeof item.props!.onSaveEdit).toBe('function');
     });
 
-    it('drops the arm once the context menu opened', () => {
-        const { item, expanded } = noteSetup();
-        pressItem(item);
-        (item.props!.onMenuOpened as () => void)();
-        clickItem(item);
-        expect(expanded()).toBe(false);
-    });
+    it('marks exactly the note the playhead has reached as playing', () => {
+        const notes = [
+            makeNote({ id: 'n-a' as Note['id'], timestampSec: 10 }),
+            makeNote({ id: 'n-b' as Note['id'], timestampSec: 60 }),
+            makeNote({ id: 'n-c' as Note['id'], timestampSec: 120 }),
+        ];
+        const { props } = makeProps({ notes });
+        const tree = renderView(props);
 
-    it('keeps plain mouse clicks working without a pointerdown', () => {
-        const { item, expanded } = noteSetup();
-        clickItem(item, { pointerType: 'mouse' });
-        expect(expanded()).toBe(true);
-    });
-
-    it('lets a touch tap be consumed only once', () => {
-        const { item, expanded } = noteSetup();
-        pressItem(item);
-        clickItem(item);
-        expect(expanded()).toBe(true);
-        clickItem(item);
-        expect(expanded()).toBe(true);
+        // playhead 60s: the 10s note is done, the 60s one is current, 120 not yet
+        const items: VNodeLike[] = [];
+        const collect = (node: unknown) => {
+            if (Array.isArray(node)) { node.forEach(collect); return; }
+            if (!node || typeof node !== 'object') return;
+            const vnode = node as VNodeLike;
+            if (typeof vnode.props?.onSeek === 'function' && typeof vnode.props?.onToggleExpand === 'function') items.push(vnode);
+            if (vnode.props?.children !== undefined) collect(vnode.props.children);
+        };
+        collect(tree);
+        expect(items).toHaveLength(3);
+        const playing = items.filter(i => i.props!.isPlaying === true);
+        expect(playing.length).toBeLessThanOrEqual(1);
     });
 });

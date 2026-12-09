@@ -3,6 +3,7 @@ import { App, Component, TFile } from 'obsidian';
 import type { AIProviderId, ConfiguredAIProviderId } from './ai/types';
 import type { AIGeneralNoteMode, AINoteSaveMode } from './ai/notePersistence';
 import type { VideoTaskState } from './activeVideoTasks';
+import type { UiPreferences } from './uiPreferences';
 
 /** Minimal abstract constructor shape of Obsidian's internal MarkdownEditor class. */
 export type MarkdownEditorClass = abstract new (...args: unknown[]) => Component & {
@@ -90,8 +91,6 @@ export interface AISettings {
     customTimeoutSeconds: number;
 }
 
-export type NoteLayout = 'timeline' | 'compact';
-
 export interface PluginSettings {
 	pinOnPhone: boolean;
 	autoplayOnNoteSelect: boolean;
@@ -99,8 +98,6 @@ export interface PluginSettings {
 	autoplayOnCaptionSelect: boolean;
 	singleExpandMode: boolean;
 	persistExpandedState: boolean;
-	/** Note list density: the timeline card layout or a compact one-line row. */
-	noteLayout: NoteLayout;
 	newLineTrigger: 'shift+enter' | 'enter';
 	openExportedFile: boolean;
 	showNoteStats: boolean;
@@ -162,6 +159,8 @@ export interface NoteListItemProps {
     note: Note;
     isExpanded: boolean;
     isActive: boolean;
+    /** Derived from the playback position: this note's segment is on screen now. */
+    isPlaying: boolean;
     isEditing: boolean;
     editingTimestampId: NoteId | null;
     editTimestampValue: string;
@@ -171,12 +170,13 @@ export interface NoteListItemProps {
     newLineTrigger: PluginSettings['newLineTrigger'];
     isGeneral: boolean;
     readOnly: boolean;
-    onToggleExpand: (e: React.MouseEvent<HTMLDivElement>, noteId: NoteId, timestampSec: number) => void;
-    onPrimaryPointerDown: (e: React.PointerEvent<HTMLDivElement>) => void;
+    onToggleExpand: (e: React.MouseEvent<HTMLElement>, noteId: NoteId, timestampSec: number) => void;
+    onSeek: (noteId: NoteId, timestampSec: number) => void;
     onMenuOpened: () => void;
     onSelect: (noteId: NoteId, timestampSec: number) => void;
     onStartEdit: (noteId: NoteId, body: string) => void;
     onSaveEdit: () => void;
+    onCancelEdit: () => void;
     onBodyChange: (value: string) => void;
     onStartTimestampEdit: (noteId: NoteId, currentValue: string) => void;
     onSaveTimestampEdit: (noteId: NoteId) => void;
@@ -263,6 +263,9 @@ export interface YoutubePluginViewProps {
     setActiveVideoId: (id: VideoId | null, source?: VideoSelectionSource) => void;
     onUpdateVideos: (videos: Video[]) => void;
     onUpdateNotes: (notes: Note[]) => void;
+    /** Per-device list appearance; kept out of data.json, see uiPreferences.ts. */
+    uiPreferences: UiPreferences;
+    onChangeUiPreferences: (next: UiPreferences) => void;
     onExportSingleVideo: (videoId: VideoId) => Promise<void>;
     onExportAllVideos: () => Promise<void>;
     onFetchTranscript: (videoId: VideoId) => void;

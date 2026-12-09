@@ -114,15 +114,13 @@ describe('mergePluginSettings', () => {
         expect(merged.uriSchemeEnabled).toBe(DEFAULT_SETTINGS.uriSchemeEnabled);
     });
 
-    it('defaults the note layout to the timeline and keeps a valid override', () => {
-        expect(mergePluginSettings(undefined).noteLayout).toBe('timeline');
-        expect(mergePluginSettings({ noteLayout: 'compact' }).noteLayout).toBe('compact');
-        expect(mergePluginSettings({ noteLayout: 'timeline' }).noteLayout).toBe('timeline');
-    });
-
-    it('falls back to the timeline for an unknown note layout', () => {
-        expect(mergePluginSettings({ noteLayout: 'grid' }).noteLayout).toBe('timeline');
-        expect(mergePluginSettings({ noteLayout: 42 }).noteLayout).toBe('timeline');
+    it('does not keep a list layout: that preference is per device now', () => {
+        // A vault that still carries noteLayout from a build before the move
+        // must not resurrect it in settings, or it would sync again.
+        // It stays wherever it was (unknown top-level keys are preserved on
+        // save, by design) but it must never reappear inside settings.
+        expect('noteLayout' in mergePluginSettings({ settings: { noteLayout: 'compact' } })).toBe(false);
+        expect('noteLayout' in mergePluginSettings(undefined)).toBe(false);
     });
 
     it('deeply merges a partial ai block', () => {
