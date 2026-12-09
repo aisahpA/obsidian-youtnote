@@ -67,6 +67,13 @@ function useTranscriptFloatingButton(icon: string) {
     return { setButtonRef, onPointerDown, onPointerCancel, onPointerLeave, acceptClick };
 }
 
+/** Bottom edge of the pinned player strip, or null when nothing is pinned. */
+function getStickyStripBottom(scope: HTMLElement): number | null {
+    const strip = Array.from(scope.querySelectorAll<HTMLElement>('.youtnote-plugin__player-container'))
+        .find(el => window.getComputedStyle(el).position === 'sticky');
+    return strip ? Math.max(0, strip.getBoundingClientRect().bottom) : null;
+}
+
 export const YoutubePluginView: React.FC<YoutubePluginViewProps> = ({ 
     app,
     view,
@@ -116,6 +123,26 @@ export const YoutubePluginView: React.FC<YoutubePluginViewProps> = ({
 
     // State for notes search (active video only)
     const [searchQuery, setSearchQuery] = useState('');
+    /**
+     * Pinned mode on a phone: the keyboard leaves a sliver of the list under
+     * the video, so the row gets a real search mode that trades the video for
+     * the results, and starts from wherever the list was scrolled to.
+     */
+    const searchListRef = useRef<HTMLDivElement>(null);
+    const [isMobileSearchActive, setIsMobileSearchActive] = useState(false);
+    const searchStartScrollRef = useRef(0);
+    const exitMobileSearch = useCallback(() => {
+        setIsMobileSearchActive(false);
+        // Same trap as the edit restore: on a phone the page scrolls, so the
+        // saved position has to go back to the container, not to the list.
+        const restore = () => {
+            const container = containerRef.current;
+            if (container) container.scrollTop = searchStartScrollRef.current;
+        };
+        requestAnimationFrame(() => {
+            requestAnimationFrame(restore);
+        });
+    }, []);
 
     const filteredVideoNotes = useMemo(() => {
         const q = searchQuery.trim().toLowerCase();
@@ -234,6 +261,69 @@ export const YoutubePluginView: React.FC<YoutubePluginViewProps> = ({
     // State for resizable panes
     const paneWidthStorageKey = 'youtnote-plugin__notes-left-pane-width';
     const containerRef = useRef<HTMLDivElement>(null);
+    /**
+     * Where the list stood when the editor took over. Restoring it on the way
+     * out is what keeps "edit this note" from reading as "go back to the top".
+     */
+    const editScrollRestoreRef = useRef<{ scrollTop: number; noteId: NoteId; offset: number } | null>(null);
+    /**
+     * The note under the top of the list when the editor opened — the row the
+     * user was actually reading. Anchoring on the edited note itself was wrong:
+     * editing pins that card to the top, so it was already at the list's top
+     * and the saved offset degenerated into "scroll to the edited note", which
+     * sat below the fold and under the native toolbar.
+     */
+    const editTopAnchorRef = useRef<{ noteId: NoteId; offset: number } | null>(null);
+    const restoreEditScroll = useCallback(() => {
+        const saved = editScrollRestoreRef.current;
+        const anchor = editTopAnchorRef.current;
+        editScrollRestoreRef.current = null;
+        editTopAnchorRef.current = null;
+        if (!saved || !Platform.isMobile) return;
+        const container = containerRef.current;
+        if (!container) return;
+        const list = container.querySelector<HTMLElement>('.youtnote-plugin__notes-list');
+        // Restoring may re-sort nothing, but the row could have been deleted
+        // while editing; fall back to the edited note if the anchor is gone.
+        const card =
+            (anchor && container.querySelector<HTMLElement>(`[data-note-id="${anchor.noteId}"]`)) ||
+            container.querySelector<HTMLElement>(`[data-note-id="${saved.noteId}"]`);
+        const offset = anchor && card?.dataset.noteId === anchor.noteId ? anchor.offset : saved.offset;
+        // The page is what scrolls on a phone; the list is not a scroller
+        // (overflow: visible), so writing list.scrollTop silently did nothing.
+        const scroller = list && list.scrollHeight > list.clientHeight + 1 ? list : container;
+        const noteId = card?.dataset.noteId;
+        const apply = () => {
+            if (!noteId) return;
+            const live = containerRef.current;
+            if (!live) return;
+            const liveCard = live.querySelector<HTMLElement>(`[data-note-id="${noteId}"]`);
+            if (!liveCard) return;
+            // Measured from the pinned player's bottom, matching the anchor.
+            // The card may still be the pinned editor with a shorter body than
+            // the normal row will get, so the caller runs this again after the
+            // row re-mounts.
+            const liveTop = getStickyStripBottom(live) ?? live.getBoundingClientRect().top;
+            const target = liveCard.getBoundingClientRect().top + live.scrollTop - liveTop - offset;
+            live.scrollTop = Math.max(0, target);
+        };
+        if (!card) {
+            scroller.scrollTop = Math.max(0, saved.scrollTop);
+            return;
+        }
+        // Applied only after React has swapped the editing layout back, else
+        // the measurement is taken against the still-short list.
+        requestAnimationFrame(() => {
+            requestAnimationFrame(() => {
+                apply();
+                // Second pass after the row re-rendered, so a card that grew
+                // back to its reading height does not leave the anchor low.
+                requestAnimationFrame(() => {
+                    apply();
+                });
+            });
+        });
+    }, []);
     const transcriptHeaderRef = useRef<HTMLDivElement>(null);
     const transcriptScrollTopButton = useTranscriptFloatingButton('chevron-up');
     const transcriptSyncFloatingButton = useTranscriptFloatingButton('locate-fixed');
@@ -252,6 +342,7 @@ export const YoutubePluginView: React.FC<YoutubePluginViewProps> = ({
 
     const isMobile = Platform.isMobile;
     const isStickyEnabled = isMobile && settings.pinOnPhone;
+    const isSearchMode = isMobile && isStickyEnabled && isMobileSearchActive;
     
     // Video embedding blocked message
     const EMBEDDING_BLOCKED_TITLE = 'Video cannot be played in Obsidian'
@@ -740,6 +831,11 @@ export const YoutubePluginView: React.FC<YoutubePluginViewProps> = ({
      * shrink the existing player to a strip and pin the editor under it.
      */
     const isFocusEditing = Platform.isMobile && editingNoteId !== null;
+    // Editing replaces the whole page with the editor and the shrunken player:
+    // the note list and every control above it are out of the way, so there is
+    // no scrolling around the page to find the editor.
+    const hideForFocus = isFocusEditing ? 'youtnote-plugin__focus-hidden' : null;
+    /** Phones scroll the whole pane, so the add control lives in a fixed bar. */
 
     const handleStartEdit = (noteId: NoteId, body: string) => {
         // Editing is the strongest form of "this is the row I am on"; leaving
@@ -751,6 +847,38 @@ export const YoutubePluginView: React.FC<YoutubePluginViewProps> = ({
             next.add(noteId);
             return next;
         });
+        const container = containerRef.current;
+        const card = container?.querySelector<HTMLElement>(`[data-note-id="${noteId}"]`);
+        editScrollRestoreRef.current = container
+            ? {
+                scrollTop: container.scrollTop,
+                noteId,
+                offset: card ? card.getBoundingClientRect().top - container.getBoundingClientRect().top : 0,
+            }
+            : null;
+        // Snapshot the row the reader is looking at before the editor pins its
+        // own card to the top and takes the list's scroll position away. The
+        // reference is the viewport top, not the list box: on a phone the page
+        // (plugin-container) scrolls, the list is not a scroller, and the list
+        // box itself travels with the content.
+        const list = container?.querySelector<HTMLElement>('.youtnote-plugin__notes-list');
+        // The list top is not the reference: the pinned player covers part of
+        // the container's top, so a row measured from there comes back a
+        // player-height too high. Anchor on the bottom of whatever is pinned.
+        const origin = container
+            ? getStickyStripBottom(container) ?? container.getBoundingClientRect().top
+            : undefined;
+        const firstVisible = list && origin !== undefined
+            ? Array.from(list.querySelectorAll<HTMLElement>('[data-note-id]')).find(
+                row => row.getBoundingClientRect().bottom > origin + 1
+            )
+            : undefined;
+        editTopAnchorRef.current = firstVisible && origin !== undefined
+            ? {
+                noteId: firstVisible.dataset.noteId as NoteId,
+                offset: firstVisible.getBoundingClientRect().top - origin,
+            }
+            : null;
         setEditingNoteId(noteId);
         setEditNoteBody(body);
     };
@@ -932,6 +1060,7 @@ export const YoutubePluginView: React.FC<YoutubePluginViewProps> = ({
             onUpdateNotes(newNotes);
             setActiveNoteId(editingNoteId);
             setEditingNoteId(null);
+            restoreEditScroll();
         }
     };
 
@@ -939,7 +1068,8 @@ export const YoutubePluginView: React.FC<YoutubePluginViewProps> = ({
     const cancelNoteEdit = useCallback(() => {
         setEditingNoteId(null);
         setEditNoteBody('');
-    }, []);
+        restoreEditScroll();
+    }, [restoreEditScroll]);
 
     const handleTimestampChange = (value: string) => {
         setEditTimestampValue(value);
@@ -1454,8 +1584,139 @@ export const YoutubePluginView: React.FC<YoutubePluginViewProps> = ({
         />
     );
 
+    // The notes search row: search box, density switch and add button.
+    // On a phone it renders inside the player card, so the video and this row
+    // are one sticky element: two separate sticky boxes have to agree on an
+    // offset, and every disagreement showed up as a strip of notes between
+    // them.
+    const notesToolRow = activeVideoId && !showTranscript ? (
+            <div className="youtnote-plugin__note-tool-row">
+                            {activeVideoNotes.length > 0 && (
+                                <div className="youtnote-plugin__note-search-container">
+                                    <input
+                                        className="youtnote-plugin__note-search-input"
+                                        placeholder="Search notes..."
+                                        value={searchQuery}
+                                        onChange={(e) => setSearchQuery(e.target.value)}
+                                        onFocus={() => {
+                                            if (!isMobile || !isStickyEnabled) return;
+                                            setIsMobileSearchActive(true);
+                                            const list = searchListRef.current;
+                                            searchStartScrollRef.current = list?.scrollTop ?? 0;
+                                            // Looking at the results, not the notes
+                                            // they were found in: start at the top
+                                            // so the matches are never below the fold.
+                                            // The list scrolls the page here (the list box
+                                            // is not a scroll container), so reset the
+                                            // page too — otherwise the first rows stay
+                                            // scrolled up behind the search field.
+                                            if (list) list.scrollTop = 0;
+                                            if (containerRef.current) containerRef.current.scrollTop = 0;
+                                            requestAnimationFrame(() => {
+                                                if (containerRef.current) containerRef.current.scrollTop = 0;
+                                            });
+                                        }}
+                                        // Closing the keyboard must not close search: the
+                                        // reader may be scrolling the results. Only an
+                                        // explicit exit does that.
+                                        onKeyDown={(e) => {
+                                            // Prevent editor shortcuts from being hijacked
+                                            e.stopPropagation();
+                                            if (e.key === 'Escape') {
+                                                setSearchQuery('');
+                                                exitMobileSearch();
+                                            }
+                                        }}
+                                        aria-label="Search notes"
+                                    />
+                                    {searchQuery && (
+                                        <button
+                                            ref={(el) => {
+                                                if (el) {
+                                                    el.empty();
+                                                    setIcon(el, 'x');
+                                                }
+                                            }}
+                                            className="clickable-icon youtnote-plugin__note-search-clear"
+                                            onClick={() => {
+                                                // Clearing is not leaving: the field keeps
+                                                // focus so the keyboard stays and the reader
+                                                // can type the next query. Only the back
+                                                // arrow (or Esc) exits search mode.
+                                                setSearchQuery('');
+                                            }}
+                                            aria-label="Clear search"
+                                        />
+                                    )}
+                                </div>
+                            )}
+                            {/* Density is the visible half of the list's look, so it
+                                lives next to the search box rather than behind the
+                                settings tab. It is per device, never in data.json. */}
+                            <button
+                                ref={(el) => {
+                                    if (el) {
+                                        el.empty();
+                                        setIcon(el, DENSITY_ICONS[uiPreferences.density]);
+                                    }
+                                }}
+                                className="youtnote-plugin__note-tool-btn"
+                                onClick={() => {
+                                    const density = cycleNoteDensity(uiPreferences.density);
+                                    onChangeUiPreferences({ ...uiPreferences, density });
+                                }}
+                                aria-label={`Density: ${DENSITY_LABELS[uiPreferences.density]}`}
+                            />
+                            {/* Adding a note used to sit at the end of the list,
+                                inside the scrolling box: it was only reachable
+                                after scrolling past every note. This row sticks
+                                on a phone, so the control is always on screen. */}
+                            {!readOnly && !showTranscript && (
+                                <button
+                                    ref={(el) => {
+                                        if (el) {
+                                            el.empty();
+                                            setIcon(el, 'plus');
+                                        }
+                                    }}
+                                    className="youtnote-plugin__note-tool-btn youtnote-plugin__add-note-btn"
+                                    onClick={() => { void handleAddNote(); }}
+                                    aria-label="Add note at the current playback position"
+                                />
+                            )}
+                            {/* Search mode is a mode, not a suggestion: without a
+                                visible way out it could only be left by clearing
+                                text that may never have been typed. */}
+                            {isSearchMode && (
+                                <button
+                                    ref={(el) => {
+                                        if (el) {
+                                            setIcon(el, 'arrow-left');
+                                        }
+                                    }}
+                                    className="youtnote-plugin__note-tool-btn youtnote-plugin__search-exit"
+                                    onClick={() => {
+                                        setSearchQuery('');
+                                        exitMobileSearch();
+                                    }}
+                                    aria-label="Exit search"
+                                />
+                            )}
+                        </div>
+    ) : null;
+
     const playerSection = (
-        <div className="youtnote-plugin__player-container">
+        <div className={classNames('youtnote-plugin__player-card', {
+            // Two layouts exist for this row, chosen by whether the phone pins
+            // the video. Pinned: the row rides inside the card, so the video and
+            // the row are one sticky element. Not pinned: the row stays in the
+            // notes pane, right above the list, where it belongs.
+            'youtnote-plugin__player-card--with-notes-tools': isMobile && isStickyEnabled && notesToolRow !== null,
+            // On a phone the search field trades the video for the results:
+            // the pinned strip plus the keyboard left a sliver of list.
+            'youtnote-plugin__player-card--search-folded': isMobile && isStickyEnabled && isMobileSearchActive,
+        })}>
+            <div className="youtnote-plugin__player-container">
             <iframe
                 ref={iframeRef}
                 className={classNames('youtnote-plugin__iframe', {
@@ -1475,6 +1736,10 @@ export const YoutubePluginView: React.FC<YoutubePluginViewProps> = ({
                     <div className="youtnote-plugin__loading-text">Loading video player...</div>
                 </div>
             )}
+            </div>
+            {/* Inside the card, after the video: one sticky element carries
+                both, so the pair can never drift apart. */}
+            {isMobile && isStickyEnabled && notesToolRow}
         </div>
     );
 
@@ -1518,7 +1783,7 @@ export const YoutubePluginView: React.FC<YoutubePluginViewProps> = ({
 
             {/* Left Pane / Top Column */}
             <div
-                className="youtnote-plugin__video-pane"
+                className={classNames('youtnote-plugin__video-pane', { 'youtnote-plugin__focus-hidden': isSearchMode }, hideForFocus)}
                 style={isMobile ? undefined : { width: `${leftPaneWidth}%` }}
             >
                 {!isMobile && playerSection}
@@ -1578,7 +1843,7 @@ export const YoutubePluginView: React.FC<YoutubePluginViewProps> = ({
 
             {/* Resize Handle */}
             <div 
-                className="youtnote-plugin__resize-handle"
+                className={classNames('youtnote-plugin__resize-handle', hideForFocus)}
                 onMouseDown={handleMouseDown}
             >
                 <div className="youtnote-plugin__resize-handle-line" />
@@ -1589,7 +1854,10 @@ export const YoutubePluginView: React.FC<YoutubePluginViewProps> = ({
                 className="youtnote-plugin__notes-pane"
                 style={isMobile ? undefined : { width: `${100 - leftPaneWidth}%` }}
             >
-                <div className="youtnote-plugin__note-list-header" ref={transcriptHeaderRef}>
+                <div
+                    className={classNames('youtnote-plugin__note-list-header', { 'youtnote-plugin__focus-hidden': isSearchMode })}
+                    ref={transcriptHeaderRef}
+                >
                     <div className="youtnote-plugin__note-list-header-row">
                         <div className="youtnote-plugin__note-list-header-content">
                             {showTranscript ? (
@@ -1704,55 +1972,12 @@ export const YoutubePluginView: React.FC<YoutubePluginViewProps> = ({
                         )}
                     </div>
                     {isMobile && noteStats}
-                    {activeVideoId && !showTranscript && (
-                        <div className="youtnote-plugin__note-tool-row">
-                            {activeVideoNotes.length > 0 && (
-                                <div className="youtnote-plugin__note-search-container">
-                                    <input
-                                        className="youtnote-plugin__note-search-input"
-                                        placeholder="Search notes..."
-                                        value={searchQuery}
-                                        onChange={(e) => setSearchQuery(e.target.value)}
-                                        onKeyDown={(e) => {
-                                            // Prevent editor shortcuts from being hijacked
-                                            e.stopPropagation();
-                                        }}
-                                        aria-label="Search notes"
-                                    />
-                                    {searchQuery && (
-                                        <button
-                                            ref={(el) => {
-                                                if (el) {
-                                                    el.empty();
-                                                    setIcon(el, 'x');
-                                                }
-                                            }}
-                                            className="clickable-icon youtnote-plugin__note-search-clear"
-                                            onClick={() => setSearchQuery('')}
-                                            aria-label="Clear search"
-                                        />
-                                    )}
-                                </div>
-                            )}
-                            {/* Density is the visible half of the list's look, so it
-                                lives next to the search box rather than behind the
-                                settings tab. It is per device, never in data.json. */}
-                            <button
-                                ref={(el) => {
-                                    if (el) {
-                                        el.empty();
-                                        setIcon(el, DENSITY_ICONS[uiPreferences.density]);
-                                    }
-                                }}
-                                className="youtnote-plugin__note-tool-btn"
-                                onClick={() => {
-                                    const density = cycleNoteDensity(uiPreferences.density);
-                                    onChangeUiPreferences({ ...uiPreferences, density });
-                                }}
-                                aria-label={`Density: ${DENSITY_LABELS[uiPreferences.density]}`}
-                            />
-                        </div>
-                    )}
+                </div>
+                {/* Only this row sticks: the counts and the header buttons above
+                    it scroll away, so what stays on screen is just the search
+                    box and its two controls. */}
+                <div className="youtnote-plugin__note-tool-row-band">
+                    {isMobile && isStickyEnabled ? null : notesToolRow}
                     {activeVideoId && showTranscript && hasTranscript && (
                         <div className="youtnote-plugin__note-tool-row">
                             <div className="youtnote-plugin__note-search-container">
@@ -1786,7 +2011,7 @@ export const YoutubePluginView: React.FC<YoutubePluginViewProps> = ({
                 {showTranscript ? (
                     <div
                         ref={transcriptListRef}
-                        className="youtnote-plugin__transcript-list"
+                        className={classNames('youtnote-plugin__transcript-list', { 'youtnote-plugin__focus-hidden': isSearchMode })}
                         onWheel={handleTranscriptManualScroll}
                         onTouchMove={handleTranscriptManualScroll}
                         onPointerDown={(e) => {
@@ -1838,6 +2063,7 @@ export const YoutubePluginView: React.FC<YoutubePluginViewProps> = ({
                     </div>
                 ) : (
                 <div
+                    ref={searchListRef}
                     className={classNames('youtnote-plugin__notes-list', {
                         // The timestamp spine only makes sense when timestamped notes are listed
                         'has-timeline': filteredVideoNotes.some(note => note.isGeneral !== true && note.timestampSec !== -1),
@@ -1849,11 +2075,19 @@ export const YoutubePluginView: React.FC<YoutubePluginViewProps> = ({
                     {filteredVideoNotes.map(note => (
                         <div
                             key={note.id}
+                            data-note-id={note.id}
                             ref={note.id === newlyCreatedNoteId ? (el: HTMLDivElement | null) => {
-                                if (el) {
-                                    el.scrollIntoView({ behavior: 'smooth', block: 'start' });
-                                    setNewlyCreatedNoteId(null);
-                                }
+                                if (!el) return;
+                                // Scroll the pane that actually scrolls — on a
+                                // phone the list itself is `overflow: visible`, so
+                                // the container above it moves. `nearest` leaves
+                                // everything else alone: with `start`,
+                                // scrollIntoView drags the whole scroll chain, and
+                                // the new editor ended up below the fold instead of
+                                // in the space the keyboard leaves free.
+                                const pane = el.closest('.youtnote-plugin__notes-pane') ?? el.parentElement;
+                                pane?.scrollIntoView({ block: 'nearest' });
+                                setNewlyCreatedNoteId(null);
                             } : undefined}
                         >
                             <NoteListItem
@@ -1889,20 +2123,6 @@ export const YoutubePluginView: React.FC<YoutubePluginViewProps> = ({
                         </div>
                     ))}
                 </div>
-                )}
-                {!showTranscript && !readOnly && (
-                <button
-                    ref={(el) => {
-                        if (el) {
-                            el.empty();
-                            setIcon(el, 'plus');
-                        }
-                    }}
-                    className="youtnote-plugin__add-btn youtnote-plugin__add-note-btn"
-                    onClick={() => { void handleAddNote(); }}
-                    aria-label="Add note"
-                >
-                </button>
                 )}
             </div>
             </div>

@@ -405,6 +405,8 @@ describe('note statistics layout', () => {
     const NOTE_COUNT = 'youtnote-plugin__note-count';
     const SEARCH = 'youtnote-plugin__note-search-container';
     const TOOL_ROW = 'youtnote-plugin__note-tool-row';
+    const TOOL_BAND = 'youtnote-plugin__note-tool-row-band';
+    const PLAYER_CARD = 'youtnote-plugin__player-card';
 
     function headerOf(tree: unknown): VNodeLike {
         const [header] = collectByClass(tree, HEADER);
@@ -424,27 +426,38 @@ describe('note statistics layout', () => {
             makeNote({ isGeneral: true, timestampSec: -1, bodyMarkdown: 'one two' }),
             makeNote({ timestampSec: 30, bodyMarkdown: 'three' }),
         ];
-        const { props } = makeProps({ notes, showNoteStats: true });
+        const { props } = makeProps({ notes, showNoteStats: true, settings: { pinOnPhone: true } });
         const tree = renderView(props);
         const header = headerOf(tree);
 
         const directStats = directChildrenWithClass(header, STATS);
         expect(directStats).toHaveLength(1);
         const [row] = directChildrenWithClass(header, HEADER_ROW);
-        const [search] = collectByClass(header, SEARCH);
         expect(row).toBeDefined();
-        expect(search).toBeDefined();
         const order = (Array.isArray(header.props!.children) ? header.props!.children : [header.props!.children]) as unknown[];
         const flat = order.filter(c => c && typeof c === 'object' && (c as VNodeLike).props?.className);
         const cls = (el: unknown) => (el as VNodeLike).props!.className as string;
         expect(flat.findIndex(c => cls(c).includes(HEADER_ROW))).toBeLessThan(flat.findIndex(c => cls(c).includes(STATS)));
+        // The stats strip is the last thing in the header: the search row moved
+        // into the sticky band that follows it.
+        expect(flat[flat.length - 1]).toBe(directStats[0]);
 
-        // The count keeps its header slot; the tool row below it holds only the
-        // search box and the two look switches.
+        // The count keeps its header slot; the search row now lives in its own
+        // band after the header, because that band is what sticks while the
+        // notes scroll and the counts must scroll away with them.
         expect(collectByClass(row, STATS)).toHaveLength(0);
         expect(collectByClass(row, NOTE_COUNT)).toHaveLength(1);
         expect(collectByClass(row, ACTIONS)).toHaveLength(1);
-        expect(collectByClass(header, TOOL_ROW)).toHaveLength(1);
+        expect(collectByClass(header, TOOL_ROW)).toHaveLength(0);
+        // On a phone the search row lives inside the player card, so the card
+        // and the row are pinned by one sticky element and cannot drift apart.
+        const [card] = collectByClass(tree, PLAYER_CARD);
+        expect(card).toBeDefined();
+        expect(collectByClass(card, TOOL_ROW)).toHaveLength(1);
+        expect(collectByClass(card, SEARCH)).toHaveLength(1);
+        const [band] = collectByClass(tree, TOOL_BAND);
+        expect(band).toBeDefined();
+        expect(collectByClass(band, TOOL_ROW)).toHaveLength(0);
 
         const { words, chars } = statValues(directStats[0]);
         const bodies = notes.map(n => n.bodyMarkdown);
@@ -464,7 +477,10 @@ describe('note statistics layout', () => {
         const [content] = collectByClass(header, HEADER_CONTENT);
         expect(collectByClass(content, STATS)).toHaveLength(1);
         expect(collectByClass(content, NOTE_COUNT)).toHaveLength(1);
-        expect(collectByClass(header, TOOL_ROW)).toHaveLength(1);
+        expect(collectByClass(header, TOOL_ROW)).toHaveLength(0);
+        const [band] = collectByClass(tree, TOOL_BAND);
+        expect(band).toBeDefined();
+        expect(collectByClass(band, TOOL_ROW)).toHaveLength(1);
     });
 
     it('mobile: setting off renders no stats but keeps the count', () => {

@@ -24,6 +24,11 @@ let cachedKeymap: typeof keymap | null = null;
  * directly, and measures the visible band between the sticky player strip on
  * top and the keyboard at the bottom.
  */
+function stickyStrip(scroller: HTMLElement | null): HTMLElement | null {
+    const candidates = Array.from(scroller?.querySelectorAll<HTMLElement>('.youtnote-plugin__player-container') ?? []);
+    return candidates.find(el => activeWindow.getComputedStyle(el).position === 'sticky') ?? null;
+}
+
 function revealEditor(el: HTMLElement, owner?: HTMLElement): void {
     // On mobile the plugin container is its own scroll box
     // (`.is-mobile .plugin-container { overflow-y: auto }`) and the player strip
@@ -32,12 +37,15 @@ function revealEditor(el: HTMLElement, owner?: HTMLElement): void {
     // space in the scroll content, so whatever covers the top of the screen is
     // exactly how far the content has scrolled past the strip.
     const scroller = (owner ?? el).closest<HTMLElement>('.youtnote-plugin__plugin-container');
-    const strip = scroller?.querySelector<HTMLElement>(':scope > .youtnote-plugin__player-container') ?? null;
     const scrollTop = scroller?.scrollTop ?? 0;
-    const stripBottom = strip ? strip.getBoundingClientRect().bottom : 0;
-    const vv = activeWindow.visualViewport;
-    const bandTop = Math.max(0, Math.min(stripBottom, scrollTop));
-    const bandBottom = vv?.height ?? activeWindow.innerHeight;
+    const strip = stickyStrip(scroller);
+    // Only what the strip actually covers is out of bounds. The old
+    // `min(stripBottom, scrollTop)` became "everything scrolled so far" as soon
+    // as the list scrolled, so the band's top wandered from one open to the
+    // next.
+    const bandTop = strip ? Math.max(0, strip.getBoundingClientRect().bottom) : 0;
+    const bandBottom = (activeWindow.visualViewport?.height ?? activeWindow.innerHeight)
+        - (strip ? 0 : scrollTop);
     const margin = 12;
     // Leave one more screen line above the caret, so what was just typed stays
     // in view once the line breaks.
@@ -85,10 +93,8 @@ function revealEditor(el: HTMLElement, owner?: HTMLElement): void {
         if (!el.isConnected) return;
         const now = el.getBoundingClientRect();
         const bottom = (activeWindow.visualViewport?.height ?? activeWindow.innerHeight) - margin;
-        const top = Math.max(0, Math.min(
-            strip && strip.isConnected ? strip.getBoundingClientRect().bottom : 0,
-            scroller?.scrollTop ?? 0
-        ));
+        const liveStrip = stickyStrip(scroller);
+        const top = liveStrip ? Math.max(0, liveStrip.getBoundingClientRect().bottom) : 0;
         if (now.top > bottom) {
             target.scrollBy({ top: now.top - bottom + margin + lead });
         }

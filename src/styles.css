@@ -94,7 +94,13 @@ to avoid conflicts with other plugins */
 }
 
 .is-mobile .youtnote-plugin__plugin-container {
-    padding: var(--size-4-2);
+    /* Side and bottom only: the top inset was empty space above the player,
+       and it also blocked the sticky search row from reaching the top edge. */
+    padding: 0 var(--size-4-2) var(--size-4-2);
+    /* Sticky children are offset from the padding box, so with the old 8px top
+       inset the pinned player and the pinned search row both sat 8px low and
+       showed a strip of notes between them. */
+    padding-top: 0;
     flex-direction: column;
     overflow-y: auto;
 }
@@ -192,10 +198,10 @@ to avoid conflicts with other plugins */
     overscroll-behavior: contain;
 }
 
-.is-mobile .youtnote-plugin__plugin-container.youtnote-plugin__focus-editing > .youtnote-plugin__player-container {
-    position: sticky;
-    top: 0;
-    z-index: 10;
+.is-mobile .youtnote-plugin__plugin-container.youtnote-plugin__focus-editing .youtnote-plugin__player-container,
+.is-mobile .youtnote-plugin__plugin-container.youtnote-plugin__focus-editing.youtnote-plugin__iframe-sticky .youtnote-plugin__player-container {
+    /* Pinned by the card now, so only one box sticks in editing. */
+    position: static;
     height: 118px;
     aspect-ratio: auto;
     flex: 0 0 118px;
@@ -208,11 +214,37 @@ to avoid conflicts with other plugins */
 
 /* Collapse the video metadata and empty space around the shrunken player:
    only the iframe itself should survive the shrink. */
-.is-mobile .youtnote-plugin__plugin-container.youtnote-plugin__focus-editing > .youtnote-plugin__player-container > :not(.youtnote-plugin__iframe):not(:has(.youtnote-plugin__iframe)) {
+.is-mobile .youtnote-plugin__plugin-container.youtnote-plugin__focus-editing .youtnote-plugin__player-container > :not(.youtnote-plugin__iframe):not(:has(.youtnote-plugin__iframe)) {
     display: none;
 }
 
-.is-mobile .youtnote-plugin__plugin-container.youtnote-plugin__focus-editing .youtnote-plugin__left-pane {
+.is-mobile .youtnote-plugin__plugin-container .youtnote-plugin__focus-hidden {
+    /* Anything the view itself decides to take out of the layout — the video
+       list while searching, the left pane while editing. */
+    display: none;
+}
+
+.is-mobile .youtnote-plugin__plugin-container.youtnote-plugin__focus-editing .youtnote-plugin__focus-hidden {
+    /* The page behind the editor: the video list, "Videos: n", the URL field,
+       the notes header and the buttons. Out of sight and out of layout while
+       editing, so the editor sits directly under the shrunken player instead of
+       somewhere down a page that has to be scrolled to reach it. */
+    display: none;
+}
+
+.is-mobile .youtnote-plugin__plugin-container.youtnote-plugin__focus-editing .youtnote-plugin__note-list-header {
+    /* Still in flow (the tool row lives here) but it must not take vertical
+       room above the editor. */
+    height: 0;
+    min-height: 0;
+    margin: 0;
+    padding: 0;
+    border: none;
+    overflow: visible;
+}
+
+.is-mobile .youtnote-plugin__plugin-container.youtnote-plugin__focus-editing .youtnote-plugin__note-list-header .youtnote-plugin__note-list-header-row,
+.is-mobile .youtnote-plugin__plugin-container.youtnote-plugin__focus-editing .youtnote-plugin__note-list-header .youtnote-plugin__note-stats {
     display: none;
 }
 
@@ -235,19 +267,176 @@ to avoid conflicts with other plugins */
     display: none;
 }
 
-/* The editing note is the one block worth scrolling: give it the room and keep
-   it clear of the keyboard at the bottom of the screen. */
-.is-mobile .youtnote-plugin__plugin-container.youtnote-plugin__focus-editing .youtnote-plugin__note-card.expanded {
-    /* Scroll room under the editor so its last line can be brought above the
-       keyboard instead of hitting the end of the content. */
-    margin-bottom: 40vh;
+/* Only the note being edited takes part in the page: the cards above it are
+   gone from layout, so the editor's box starts directly under the strip. They
+   used to stay in flow, and then the page's own scroll height (and with it the
+   pinned strip's travel limit) changed with whichever note was opened — which
+   is why the strip sat a different distance from the editor every time. */
+.is-mobile .youtnote-plugin__plugin-container.youtnote-plugin__focus-editing .youtnote-plugin__note-card:not(.expanded) {
+    display: none !important;
+}
+
+/* The editing note pins right under the strip. It stays put while the editor
+   scrolls on its own, so the distance between the strip and the first line is
+   a constant no matter where the page happens to be scrolled. */
+.is-mobile .youtnote-plugin__plugin-container.youtnote-plugin__focus-editing .youtnote-plugin__note-card.expanded,
+.is-mobile .youtnote-plugin__plugin-container.youtnote-plugin__focus-editing .youtnote-plugin__note-card.is-editing,
+.is-mobile .youtnote-plugin__plugin-container.youtnote-plugin__focus-editing .youtnote-plugin__notes-list.is-compact .youtnote-plugin__note-card.is-editing {
+    /* The row states set `position: relative` (for the rail and the timeline
+       line), and those selectors carry the list's density class, so matching
+       them here is what lets the pin win. */
+    position: sticky;
+    /* The strip: 118px of video plus its 1px divider. */
+    top: calc(118px + var(--border-width));
+    background-color: var(--background-primary);
+    /* No stretch of its own: a 40vh tail used to hold the editor open below the
+       keyboard and to vary with the note count. */
+    margin: 0;
+    min-height: 0;
+}
+
+/* The note being edited fills what the keyboard leaves and scrolls its own
+   content. Pinning the strip to a page-long scroll box was not enough: the
+   editor itself grew past the visible band and the band started above the
+   first line — a blank screen with the toolbar floating over it. */
+/* Only the list is a flow; the card keeps the two-column grid it reads in.
+   Forcing the card to `flex-direction: column` turned its grid into rows, and
+   the editor landed in the rail-sized first column — a 5px wide strip. */
+.is-mobile .youtnote-plugin__plugin-container.youtnote-plugin__focus-editing .youtnote-plugin__notes-list {
+    display: flex;
+    flex-direction: column;
+    /* The note states only for the card being edited: the rest of the list is
+       out of the layout, and each leftover entry still added one row gap. */
+    gap: 0;
+    min-height: 0;
+    padding-bottom: 0;
+    margin-bottom: 0;
+}
+
+/* Under the pinned card nothing valuable follows: the editor already carries
+   its own 45vh. Left as is, the container scrolled far enough that the sticky
+   card ran out of room and slid out of sight. */
+.is-mobile .youtnote-plugin__plugin-container.youtnote-plugin__focus-editing .youtnote-plugin__notes-pane {
+    flex: 0 0 auto;
+    padding-bottom: 0;
+    margin-bottom: 0;
 }
 
 .is-mobile .youtnote-plugin__plugin-container.youtnote-plugin__focus-editing .youtnote-plugin__obsidian-editor-container {
+    flex: 0 0 auto;
+    /* A floor, not unbounded growth: past this the editor scrolls its own text
+       (CodeMirror only renders what its own scroller shows). The card stays
+       pinned, so that text scrolls under the strip and out of sight. */
     min-height: 45vh;
-    /* Not clipped: a short note must not hide its own last lines, and a long
-       one grows instead (the container scrolls it into the band). */
+    max-height: 55vh;
     overflow: visible;
+}
+
+.is-mobile .youtnote-plugin__plugin-container.youtnote-plugin__focus-editing .youtnote-plugin__obsidian-editor-container .cm-scroller {
+    max-height: calc(55vh - var(--youtnote-note-top-gap));
+    overflow-y: auto;
+    overscroll-behavior: contain;
+}
+
+.youtnote-plugin__player-card {
+    flex-shrink: 0;
+}
+
+/* On a phone the card carries the notes search row under the video, and it is
+   this card that pins — not the player and the row separately. Two sticky
+   boxes have to agree on an offset, and every disagreement between them showed
+   up as a strip of notes between the row and the video. */
+.is-mobile .youtnote-plugin__player-card {
+    display: flex;
+    flex-direction: column;
+    flex-shrink: 0;
+    border-radius: var(--radius-m);
+    background-color: var(--background-primary);
+    border: var(--border-width) solid var(--background-modifier-border);
+    overflow: hidden;
+}
+
+.is-mobile .youtnote-plugin__player-card .youtnote-plugin__player-container {
+    border: none;
+    border-radius: 0;
+}
+
+.is-mobile .youtnote-plugin__player-card .youtnote-plugin__note-tool-row {
+    /* Just the row's own 8px padding all round: it used to inherit the pane's
+       side padding and an extra bottom gap, which read as a divider-sized hole
+       between the search field and the first note. */
+    padding: var(--size-4-2);
+    border-top: var(--border-width) solid var(--background-modifier-border);
+    background-color: var(--background-primary);
+}
+
+/* Pinning the whole card: the video and its search row travel together, so
+   there is no seam to keep aligned. */
+.is-mobile .youtnote-plugin__plugin-container.youtnote-plugin__iframe-sticky .youtnote-plugin__player-card {
+    position: sticky;
+    top: 0;
+    z-index: 10;
+}
+
+/* Searching from the pinned row: the video folds to nothing so the results
+   start right under the field. Phones only — the class is never applied on
+   desktop, where the video lives in its own pane. */
+.is-mobile .youtnote-plugin__player-card--search-folded .youtnote-plugin__player-container {
+    height: 0;
+    min-height: 0;
+    flex: 0 0 0;
+    overflow: hidden;
+}
+
+/* No divider once the video is gone: it would read as a stray line over the
+   results. */
+.is-mobile .youtnote-plugin__player-card--search-folded .youtnote-plugin__note-tool-row {
+    border-top: none;
+    flex: 1 1 auto;
+}
+
+/* Search mode is the whole screen: only the field and the results stay. The
+   video list, its header, the URL field and the counts all travel in
+   `.video-pane` and the note list header, which are hidden from the component
+   side. Keep the list flush under the field rather than leaving the editor's
+   top gap. */
+.is-mobile .youtnote-plugin__plugin-container:has(.youtnote-plugin__player-card--search-folded) .youtnote-plugin__notes-pane {
+    flex: 1 1 auto;
+    min-height: 0;
+}
+
+.is-mobile .youtnote-plugin__plugin-container:has(.youtnote-plugin__player-card--search-folded) .youtnote-plugin__notes-list {
+    padding-top: 0;
+}
+
+/* The player itself no longer pins; the card does. */
+.is-mobile .youtnote-plugin__plugin-container.youtnote-plugin__iframe-sticky .youtnote-plugin__player-container {
+    position: static;
+    border-bottom: none;
+}
+
+/* Editing: the card is only the shrunken video. The search row would eat the
+   room the keyboard leaves, and the strip must not pin — the editor scrolls.
+   No height of its own: the 118px player inside already sets it, and a fixed
+   height here clipped the video to nothing. This comes after the sticky rules
+   above so it wins on equal specificity. */
+.is-mobile .youtnote-plugin__plugin-container.youtnote-plugin__focus-editing .youtnote-plugin__player-card,
+.is-mobile .youtnote-plugin__plugin-container.youtnote-plugin__focus-editing.youtnote-plugin__iframe-sticky .youtnote-plugin__player-card {
+    /* While editing the strip is pinned whether or not the setting pins the
+       video: the keyboard pushes the bottom up, and a strip that scrolled away
+       with the page left nothing on screen. */
+    position: sticky;
+    top: 0;
+    z-index: 10;
+    flex: 0 0 auto;
+    border: none;
+    border-radius: 0;
+    background-color: transparent;
+    overflow: visible;
+}
+
+.is-mobile .youtnote-plugin__plugin-container.youtnote-plugin__focus-editing .youtnote-plugin__player-card .youtnote-plugin__note-tool-row {
+    display: none;
 }
 
 .youtnote-plugin__player-container {
@@ -317,6 +506,43 @@ to avoid conflicts with other plugins */
     gap: var(--size-4-2);
 }
 
+/* Only the search row sticks — the counts and the header buttons scroll away
+   with the notes above it. On a phone the pane is not a scroll box (the plugin
+   container is), so this sticks to that container. While the video is not
+   pinned the band travels with the page and stops at `top: 0`; once the player
+   pins itself (`.iframe-sticky` below), the band stops right under it.
+   The band carries the side padding: the row itself has none, so the bar can
+   sit flush at `top: 0` however the plugin container is padded. */
+/* Not pinned: the row sits in the pane, above the list, and sticks to the top
+   of the container as the notes scroll under it. */
+.is-mobile .youtnote-plugin__plugin-container:not(.youtnote-plugin__iframe-sticky) .youtnote-plugin__note-tool-row-band {
+    position: sticky;
+    top: 0;
+    z-index: 9;
+    /* Left inset only: the row's own padding supplies the bottom gap to the
+       first note, so the bar can sit flush at `top: 0`. */
+    padding: 0 var(--size-4-2) 0 var(--size-4-2);
+    background-color: var(--background-primary);
+    border-bottom: var(--border-width) solid var(--background-modifier-border);
+}
+
+/* The band already supplies the gap to the list below it. */
+.is-mobile .youtnote-plugin__plugin-container:not(.youtnote-plugin__iframe-sticky) .youtnote-plugin__notes-pane {
+    margin-top: 0;
+}
+
+.youtnote-plugin__note-tool-row-band {
+    flex-shrink: 0;
+}
+
+/* While one note owns the screen the search row is noise: it would stick under
+   the shrunken player and eat the room the keyboard leaves. In the unpinned
+   layout the row sits in the pane, so it must leave the layout too — as a
+   static box it still took its space between the strip and the editor. */
+.is-mobile .youtnote-plugin__plugin-container.youtnote-plugin__focus-editing .youtnote-plugin__note-tool-row-band {
+    display: none;
+}
+
 /* Counter numbers */
 .youtnote-plugin__video-list-header span,
 .youtnote-plugin__note-list-header span {
@@ -352,6 +578,9 @@ to avoid conflicts with other plugins */
 .youtnote-plugin__note-tool-row .youtnote-plugin__note-search-container {
     flex: 1 1 auto;
     min-width: 0;
+    /* The controls on the right are a different kind of target from a text
+       field: a tap meant for a button must not land in the input. */
+    margin-right: var(--size-4-3);
 }
 
 .youtnote-plugin__note-tool-btn {
@@ -755,7 +984,10 @@ to avoid conflicts with other plugins */
     padding: 0;
     max-height: none;
     overflow: visible;
-    margin-top: var(--youtnote-mobile-notes-margin-top);
+    /* The top margin only separated the tool row from the totals. The tool row
+       now scrolls with the notes, and while editing it is hidden, so on a phone
+       the margin opened a band of empty space above a brand-new note. */
+    margin-top: 0;
     margin-bottom: var(--youtnote-mobile-notes-margin-bottom);
 }
 
@@ -2015,10 +2247,17 @@ to avoid conflicts with other plugins */
 
 /* Add Note Button: sized by its label, right-aligned in the note pane. The
    button itself is display:flex, which would otherwise stretch it edge to edge. */
+/* The add-note control is a tool-row button now (see the markup): it inherits
+   .youtnote-plugin__note-tool-btn's square shape instead of the old wide
+   list-footer pill, so nothing here may resize it back. */
 .youtnote-plugin__add-note-btn {
-    align-self: flex-end;
-    width: auto;
-    padding: var(--size-4-1) var(--size-4-3);
+    flex: 0 0 auto;
+}
+
+/* Room for the sticky tool row at the end of the list (see `.note-list-header`
+   below): the last note stops above it instead of sliding underneath. */
+.is-mobile .youtnote-plugin__notes-pane {
+    padding-bottom: calc(52px + var(--size-4-4) * 2 + var(--safe-area-inset-bottom, 0px));
 }
 
 /* Add General Note button (in note list header, beside merge/export) */
