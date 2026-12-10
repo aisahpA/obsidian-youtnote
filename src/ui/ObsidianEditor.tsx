@@ -1,7 +1,7 @@
 import React, { useEffect, useRef } from 'react';
 import { Platform } from 'obsidian';
 import { Prec } from '@codemirror/state';
-import { EditorView, keymap } from '@codemirror/view';
+import { EditorView, keymap, lineNumbers } from '@codemirror/view';
 import { getMarkdownEditorClass } from '../markdownEditor';
 import {
     ObsidianEditorProps,
@@ -14,6 +14,7 @@ const noop = () => {};
 let cachedPrec: typeof Prec | null = null;
 let cachedEditorView: typeof EditorView | null = null;
 let cachedKeymap: typeof keymap | null = null;
+let cachedLineNumbers: typeof lineNumbers | null = null;
 
 /**
  * Brings the editor into the part of the screen the user can actually see.
@@ -170,11 +171,17 @@ export const ObsidianEditor: React.FC<ObsidianEditorProps> = ({ app, view, value
 
             buildLocalExtensions(): unknown[] {
                 const extensions = super.buildLocalExtensions();
-                if (!cachedPrec || !cachedEditorView || !cachedKeymap) {
+                if (!cachedPrec || !cachedEditorView || !cachedKeymap || !cachedLineNumbers) {
                     cachedPrec = Prec;
                     cachedEditorView = EditorView;
                     cachedKeymap = keymap;
+                    cachedLineNumbers = lineNumbers;
                 }
+
+                // Line numbers down the left, as on main. The numbers are the
+                // document's logical lines: a paragraph soft-wrapped over three
+                // rows still counts once.
+                extensions.push(cachedLineNumbers());
 
                 extensions.push(
                     cachedPrec.highest(

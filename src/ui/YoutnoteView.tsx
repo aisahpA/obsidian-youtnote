@@ -842,7 +842,15 @@ export const YoutubePluginView: React.FC<YoutubePluginViewProps> = ({
      * selects the note, and never reorders or scrolls the list: reading and
      * playing are two independent states and the row stays where it is.
      */
-    const handleNoteToggleExpand = (e: React.MouseEvent, noteId: NoteId) => {
+    /**
+     * A card opens and plays from its note in one click: the click already says
+     * which moment the reader is looking at, and making them hit the timestamp
+     * first was a second step to the same place.
+     *
+     * Only opening seeks. Folding a card to get it out of the way must leave
+     * the player where it is, and a general note has no moment to seek to.
+     */
+    const handleNoteToggleExpand = (e: React.MouseEvent, noteId: NoteId, timestampSec?: number) => {
         e.stopPropagation();
         if (isEditingNote(noteId)) return;
 
@@ -850,6 +858,10 @@ export const YoutubePluginView: React.FC<YoutubePluginViewProps> = ({
         // folded row that stayed lit was the one state the list could not show
         // honestly, because lit and open share the same colour.
         setCurrentNoteId(prev => (prev === noteId ? null : noteId));
+
+        if (timestampSec !== undefined && timestampSec !== -1) {
+            void seekToTimestamp(timestampSec, 'note');
+        }
     };
 
     /** Timestamp block click: play from this note. General notes have no timestamp. */
@@ -2134,7 +2146,7 @@ export const YoutubePluginView: React.FC<YoutubePluginViewProps> = ({
                             maxDuration={activeVideo?.durationSec || 0}
                             newLineTrigger={settings.newLineTrigger}
                             isGeneral={note.isGeneral === true || note.timestampSec === -1}
-                            onToggleExpand={(e, noteId) => { handleNoteToggleExpand(e, noteId); }}
+                            onToggleExpand={(e, noteId, ts) => { handleNoteToggleExpand(e, noteId, ts); }}
                             onSeek={(noteId, ts) => { void handleNoteSeek(noteId, ts); }}
                             onMenuOpened={() => {}}
                             onSelect={(noteId, ts) => { void handleNoteSelect(noteId, ts); }}
