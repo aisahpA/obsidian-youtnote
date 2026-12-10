@@ -21,16 +21,23 @@ describe('mergeUiPreferences', () => {
 		expect(mergeUiPreferences({ density: 'full' }).density).toBe('full');
 	});
 
-	it('accepts each of the three list styles', () => {
-		expect(mergeUiPreferences({ style: 'timeline' }).style).toBe('timeline');
+	it('accepts each of the two list layouts', () => {
+		expect(mergeUiPreferences({ style: 'list' }).style).toBe('list');
 		expect(mergeUiPreferences({ style: 'card' }).style).toBe('card');
-		expect(mergeUiPreferences({ style: 'compact' }).style).toBe('compact');
+	});
+
+	it('retires the row styles into the list layout', () => {
+		// `timeline` and `compact` were both rows; a device set to either must
+		// come back as a row, not fall through to the default (which may change).
+		expect(mergeUiPreferences({ style: 'timeline' }).style).toBe('list');
+		expect(mergeUiPreferences({ style: 'compact' }).style).toBe('list');
+		expect(mergeUiPreferences({ style: 'compact', density: 'full' }).density).toBe('full');
 	});
 
 	it('retires the one-line density instead of keeping an unknown value', () => {
 		// A build before the simplification wrote this; it must not reach the list.
 		expect(mergeUiPreferences({ density: 'one-line' }).density).toBe('two-line');
-		expect(mergeUiPreferences({ density: 'one-line', style: 'compact' }).style).toBe('compact');
+		expect(mergeUiPreferences({ density: 'one-line', style: 'card' }).style).toBe('card');
 	});
 });
 
@@ -42,10 +49,9 @@ describe('cycleNoteDensity', () => {
 });
 
 describe('cycleNoteStyle', () => {
-	it('walks rows, cards, one-liners and back', () => {
-		expect(cycleNoteStyle('timeline')).toBe('card');
-		expect(cycleNoteStyle('card')).toBe('compact');
-		expect(cycleNoteStyle('compact')).toBe('timeline');
+	it('flips between the list and the cards', () => {
+		expect(cycleNoteStyle('list')).toBe('card');
+		expect(cycleNoteStyle('card')).toBe('list');
 	});
 
 	it('never lands on the style it started from, from any value', () => {
@@ -75,8 +81,8 @@ describe('ui preference storage', () => {
 	});
 
 	it('round-trips through localStorage', () => {
-		saveUiPreferences({ density: 'full', style: 'compact' });
-		expect(loadUiPreferences()).toEqual({ density: 'full', style: 'compact' });
+		saveUiPreferences({ density: 'full', style: 'card' });
+		expect(loadUiPreferences()).toEqual({ density: 'full', style: 'card' });
 	});
 
 	it('falls back to the defaults for a corrupt entry', () => {

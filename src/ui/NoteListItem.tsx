@@ -296,14 +296,12 @@ export const NoteListItem: React.FC<NoteListItemProps> = React.memo(({
 
     // Three states, three bodies of markup. They share the note's data and the
     // handlers, never a layout: every bug in this list came from one piece of
-    // markup trying to be a reading row, a compact row and an editor at once.
+    // markup trying to be a reading row, an open card and an editor at once.
     const cardClass = classNames('youtnote-plugin__note-card', {
         expanded: isExpanded,
         'youtnote-plugin__active-note': isActive,
         'youtnote-plugin__playing-note': isPlaying,
         'youtnote-plugin__general-note': isGeneral,
-        // Timestamped notes share the rail, connected by the list spine
-        'has-timeline': !isGeneral,
     });
 
     const timestampNode = isGeneral ? (
@@ -418,8 +416,9 @@ export const NoteListItem: React.FC<NoteListItemProps> = React.memo(({
     }
 
     // ---- Reading: the timestamp block, then the text ----
-    // The card itself decides how the two are placed (grid in the timeline list,
-    // flex in the compact one); this markup only says what the parts are.
+    // The card itself decides how the two are placed (one row in the list
+    // layout, stacked in the card one); this markup only says what the parts
+    // are, so both layouts read the same header and the same body zone.
     return (
         <div
             className={classNames(cardClass, 'is-reading')}

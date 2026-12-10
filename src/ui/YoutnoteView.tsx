@@ -2093,12 +2093,10 @@ export const YoutubePluginView: React.FC<YoutubePluginViewProps> = ({
                 <div
                     ref={searchListRef}
                     className={classNames('youtnote-plugin__notes-list', {
-                        // The timestamp spine only makes sense when timestamped notes are listed
-                        'has-timeline': filteredVideoNotes.some(note => note.isGeneral !== true && note.timestampSec !== -1),
                         // Card layout: one framed box per note, see uiPreferences.ts
                         'is-card': uiPreferences.style === 'card',
-                        // Compact layout: one line per note, see --youtnote-note-layout
-                        'is-compact': uiPreferences.style === 'compact',
+                        // List layout: a plain row per note, the default
+                        'is-list': uiPreferences.style === 'list',
                         [`is-density-${uiPreferences.density}`]: true,
                     })}
                 >

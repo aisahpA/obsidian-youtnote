@@ -27,26 +27,22 @@ to avoid conflicts with other plugins */
     --youtnote-dot-shadow-after: 10014px;
     --youtnote-dot-spread-rest: -5px;
     --youtnote-dot-spread-peak: 2px;
-    /* Self-contained px for the same reason as the rail values below. */
-    --youtnote-note-rail-gap: 8px;
-    /* Left edge of the notes list, shared by the rail, the spine and the cards.
-       The spine sits 8px left of the timestamp text; the timestamp is the last
-       thing in the rail, so the text column ends up 12px (8px gap + 4px) right
-       of the spine. --youtnote-note-rail-indent is the gap before the digits.
-       Tune the four numbers together, not one at a time. */
+    /* Left edge of the notes list, shared by the timestamps and the cards. */
     --youtnote-notes-gutter: var(--size-4-2);
-    /* Self-contained px: nesting var(--size-4-x) inside calc() on a property
-       that is later used as padding silently resolves to 0 in Obsidian's
-       Chromium, so the rail collapsed onto the digits. */
-    --youtnote-note-spine-offset: 8px;
-    --youtnote-note-rail-indent: 8px;
-    --youtnote-note-rail-width: 40px;
-    /* Same top gap for the preview and the editor, so the two states keep an
-       identical height and identical top spacing. Fixed px instead of 1em: the
-       preview and the editor have different font sizes, so 1em resolved to
-       16px vs 15px and left a 1px height jump. The card's own top padding is
-       reduced by this amount to stay height-neutral. */
-    --youtnote-note-top-gap: 16px;
+    /* The timestamp column of the list layout. Fixed px for two reasons:
+       nested var(--size-4-x) inside calc() resolves to 0 in Obsidian's
+       Chromium when the result feeds padding, and the column must not move
+       when the text size changes. --ts-indent is the gap before the digits;
+       --ts-width is the pill's floor, so every row's text starts at one x. */
+    --youtnote-note-ts-indent: 8px;
+    --youtnote-note-ts-width: 64px;
+    /* Gap between the timestamp column and the text column. */
+    --youtnote-note-ts-gap: 8px;
+    /* Gap above the note text (preview and editor alike), so its first line
+       sits level with the middle of the pill beside it. Fixed px instead of
+       1em: the preview and the editor have different font sizes, so 1em
+       resolved to 16px vs 15px and left a 1px height jump between the two. */
+    --youtnote-note-text-gap: 12px;
 }
 
 
@@ -280,11 +276,9 @@ to avoid conflicts with other plugins */
    scrolls on its own, so the distance between the strip and the first line is
    a constant no matter where the page happens to be scrolled. */
 .is-mobile .youtnote-plugin__plugin-container.youtnote-plugin__focus-editing .youtnote-plugin__note-card.expanded,
-.is-mobile .youtnote-plugin__plugin-container.youtnote-plugin__focus-editing .youtnote-plugin__note-card.is-editing,
-.is-mobile .youtnote-plugin__plugin-container.youtnote-plugin__focus-editing .youtnote-plugin__notes-list.is-compact .youtnote-plugin__note-card.is-editing {
-    /* The row states set `position: relative` (for the rail and the timeline
-       line), and those selectors carry the list's density class, so matching
-       them here is what lets the pin win. */
+.is-mobile .youtnote-plugin__plugin-container.youtnote-plugin__focus-editing .youtnote-plugin__note-card.is-editing {
+    /* The row states set `position: relative`, and those selectors carry the
+       list's layout class, so matching them here is what lets the pin win. */
     position: sticky;
     /* The strip: 118px of video plus its 1px divider. */
     top: calc(118px + var(--border-width));
@@ -333,7 +327,7 @@ to avoid conflicts with other plugins */
 }
 
 .is-mobile .youtnote-plugin__plugin-container.youtnote-plugin__focus-editing .youtnote-plugin__obsidian-editor-container .cm-scroller {
-    max-height: calc(55vh - var(--youtnote-note-top-gap));
+    max-height: calc(55vh - 16px);
     overflow-y: auto;
     overscroll-behavior: contain;
 }
@@ -1163,29 +1157,25 @@ to avoid conflicts with other plugins */
     color: var(--text-muted);
 }
 
-/* Two-column layout: timestamp rail on the left, note content on the right.
-   The row is a grid so the content column always starts at the same x, which
-   keeps the body aligned across cards even when a timestamp runs wider. */
+/* One note. The list layout makes it a row — timestamp on the left, text
+   beside it — and the card layout stacks the same two parts inside a box (see
+   the card block much further down). Everything shared lives here: the
+   surface, the hover, the state marks. A layout only chooses placement. */
 .youtnote-plugin__note-card {
-    /* One card, three layouts, and each one sets its own display: reading is a
-       two-column grid (rail | text) below, editing is a plain block. Nothing
-       here assumes a structure, so nothing has to be undone by a later rule. */
+    position: relative;
+    /* Reading is a two-column grid (timestamp | text); editing is a block that
+       puts its head over the same width. The card block overrides this one
+       property to stack. */
     display: grid;
-    /* The rail is sized by the timestamp, not by a percentage of the pane.
-       No max-content here: home themes that turn cards into shrink-wrapped
-       items make that resolve to half the list and push the rail to the middle. */
+    /* The timestamp column is sized by the pill, never by a percentage of the
+       pane: home themes that turn cards into shrink-wrapped items make a
+       max-content track resolve to half the list and push the text right. */
     grid-template-columns: auto minmax(0, 1fr);
-    /* The rail column also owns the timeline line, so the text column starts
-       after it: rail width + this gap keeps a visible gutter on both sides. */
-    column-gap: var(--youtnote-note-rail-gap);
-    /* 1em: the gap between the timestamp rail and the note body in both read
-       and edit mode, so the two states share the same top spacing. */
-    row-gap: 1em;
-    /* No left padding: the rail sits flush with the pane edge.
-       The top padding is reduced by --youtnote-note-top-gap because the note
-       body (preview and editor alike) carries that gap itself; otherwise the
-       card would grow by it. */
-    padding: calc(var(--size-4-1) - var(--youtnote-note-top-gap)) var(--youtnote-notes-gutter) var(--size-4-1) 0;
+    /* The gap between the timestamp column and the text column. */
+    column-gap: var(--youtnote-note-ts-gap);
+    row-gap: 0.5em;
+    /* No left padding: the timestamp sits flush with the pane edge. */
+    padding: var(--size-4-1) var(--youtnote-notes-gutter) var(--size-4-1) 0;
     border-radius: var(--radius-s);
     cursor: var(--cursor-link);
     transition: background-color 0.15s ease, box-shadow 0.15s ease;
@@ -1203,42 +1193,42 @@ to avoid conflicts with other plugins */
     box-shadow: none;
 }
 
-/* General note (timestamp-less, pinned to top): the label takes the footer of
-   the rail column and the text keeps the second column, so the card stays one
-   row like every timestamped note. */
-/* A general note is its own card, not a row with a rail: label on top, text
-   under it, centred, with generous side margins — the same in both list
-   layouts, which is why nothing below may override these inside a state rule. */
+/* General note (timestamp-less, pinned to top): label on top, text under it,
+   with generous side margins. It is its own card in every layout — a column
+   flex container, not a grid, so no column template can put the label beside
+   the text; not a plain block either, so the body's text-align cannot centre
+   an inline label. */
 .youtnote-plugin__note-card.youtnote-plugin__general-note {
-    /* Two lines, top to bottom: label, then text. A column flex container, not a
-       grid, so no column template from the list can put them side by side, and
-       not a plain block either, so a plain block's inline label cannot be
-       centred by the body's text-align. */
     display: flex;
     flex-direction: column;
     align-items: stretch;
-    /* The compact list sets a column-gap on every card; a column flex would
-       read it as a row gap and open a slot between the label and the text. */
+    /* A column flex reads any gap as a row gap: keep it closed, the header
+       carries the only space between the label and the text. */
     gap: 0;
-    row-gap: 0;
-    column-gap: 0;
     padding: var(--size-4-2);
 }
 
-/* The label is the header line, the text is the content: one column, nothing
-   inherited from the timeline grid (the rail indent, the row gap, the
-   timestamp column). */
+/* One column, nothing inherited from the two-column row: no timestamp track,
+   no rail indent, no row gap. */
 .youtnote-plugin__note-card.youtnote-plugin__general-note .youtnote-plugin__note-header {
     display: block;
     grid-column: auto;
     grid-row: auto;
-    margin-bottom: var(--size-4-1);
+    align-self: flex-start;
+    /* The label is a caption, not a separate block: a 1em gap here made a
+       one-line note look like two. */
+    margin-bottom: var(--size-2-3);
 }
 
-/* Each of the three can be the first child of a flex container depending on
-   the list layout, so all three are pinned to the left edge explicitly. */
-.youtnote-plugin__note-card.youtnote-plugin__general-note .youtnote-plugin__note-header,
-.youtnote-plugin__note-card.youtnote-plugin__general-note .youtnote-plugin__general-note-label {
+.youtnote-plugin__note-card.youtnote-plugin__general-note .youtnote-plugin__note-body-zone {
+    grid-column: auto;
+    grid-row: auto;
+    margin-top: 0;
+    width: 100%;
+    padding: 0 20px;
+}
+
+.youtnote-plugin__general-note-label {
     align-self: flex-start;
 }
 
@@ -1278,9 +1268,9 @@ to avoid conflicts with other plugins */
     line-height: 1;
 }
 
-/* Timestamp rail: the whole header is the card's first column. It used to span
-   every column, which pushed the text to its own row and made the rail look
-   like a banner. */
+/* The header holds the timestamp (or, on a general note, its label). It is the
+   first column of the reading row; a header that spanned every column used to
+   push the text to its own row and made the timestamp look like a banner. */
 .youtnote-plugin__note-header {
     grid-column: 1;
     grid-row: 1;
@@ -1294,179 +1284,66 @@ to avoid conflicts with other plugins */
 }
 
 /* The chevron stays in the DOM (it is rendered by setIcon) but stays hidden:
-   the rail is plain text and the expand state is shown on the card. */
+   the header is plain text and the expand state is shown on the card. */
 .youtnote-plugin__note-header-icon {
     display: none;
 }
 
-/* Timeline spine: a quiet vertical line between the rail and the content.
-   It spans the cards; the extra list padding lets it reach the list edges. */
-.youtnote-plugin__notes-list.has-timeline {
-    position: relative;
-}
-
-/* One line for the whole list: drawn by the list, under the cards, so it does
-   not jump between card backgrounds and does not pile up per card. */
-.youtnote-plugin__notes-list.has-timeline::before {
-    content: '';
-    position: absolute;
-    top: var(--size-4-4);
-    bottom: var(--size-4-4);
-    left: calc(var(--youtnote-note-spine-offset) - 1px);
-    width: var(--border-width);
-    background-color: var(--background-modifier-border);
-    pointer-events: none;
-    z-index: 0;
-}
-
-.youtnote-plugin__note-card.has-timeline {
-    position: relative;
-    z-index: 1;
-}
-
-
-
 /* ---------------------------------------------------------------------------
-   Compact layout (Settings → Note layout → Compact)
-   One line per note: the header (timestamp) and the body are the two flex
-   items of the card. The header keeps its own box on purpose — flattening it
-   with `display: contents` let a wrapped note lay its text over the timestamp.
+   List layout (Settings → Note layout → List)
+   A plain row per note: the timestamp column and the text, the two grid cells
+   the base card already declares. This block only sets the row's own metrics —
+   no placement, no display: the base rules decide those for every layout, so
+   there is nothing here to undo when the card layout takes over.
    --------------------------------------------------------------------------- */
-.youtnote-plugin__notes-list.is-compact {
+.youtnote-plugin__notes-list.is-list {
     gap: 2px;
 }
 
-/* A general note is a banner, not a row: in the compact list it must not turn
-   into [label | text] on one line either. Same block as the timeline list. */
-.youtnote-plugin__notes-list.is-compact .youtnote-plugin__note-card.youtnote-plugin__general-note {
-    display: flex;
-    margin-bottom: 5px;
-}
-
-.youtnote-plugin__notes-list.is-compact .youtnote-plugin__note-card {
-    display: flex;
-    align-items: flex-start;
-    column-gap: var(--youtnote-note-rail-gap);
-    /* One 1.35 line of text plus 4.5px above and below: a 32px row.
-       Literal px, not var(--youtnote-notes-gutter): that variable resolves to
-       var(--size-4-2), which some themes leave undefined, and an unresolved
-       var() drops the whole padding shorthand. */
+/* One 1.35 line of text plus 4.5px above and below: a 32px row. Literal px,
+   not var(--youtnote-notes-gutter): that resolves to var(--size-4-2), which
+   some themes leave undefined, and an unresolved var() drops the whole
+   padding shorthand. */
+.youtnote-plugin__notes-list.is-list .youtnote-plugin__note-card {
     padding: 4.5px 8px 4.5px 0;
 }
 
-.youtnote-plugin__notes-list.is-compact .youtnote-plugin__note-header {
-    /* A real block, not display:contents: with a flattened header a two-line
-       note laid its text on top of the timestamp, because the text started on
-       the same line as an element that no longer had a box. */
+/* A general note is a banner in its own row: its box is the base one, it only
+   needs the breathing room around it. */
+.youtnote-plugin__notes-list.is-list .youtnote-plugin__note-card.youtnote-plugin__general-note {
+    margin-bottom: 5px;
+}
+
+.youtnote-plugin__notes-list.is-list .youtnote-plugin__note-header {
+    /* A real box, never `display: contents`: with a flattened header a wrapped
+       note laid its text on top of the timestamp. */
     flex: 0 0 auto;
     display: flex;
     align-items: flex-start;
 }
 
-
-
-/* Editable timestamps keep their own box so the editor is not flattened */
-.youtnote-plugin__notes-list.is-compact .youtnote-plugin__timestamp-editor {
-    display: flex;
-    align-items: center;
-    min-width: var(--youtnote-note-rail-width);
-}
-
-.youtnote-plugin__notes-list.is-compact .youtnote-plugin__timestamp {
-    padding-top: 2px;
-    line-height: 1.3;
-}
-
-/* In a compact row the pill is the first flex child: it replaces the plain
-   text padding rather than sitting inside it. */
-.youtnote-plugin__notes-list.is-compact .youtnote-plugin__timestamp.youtnote-plugin__timestamp--playable {
-    margin-top: 0;
-    padding: 0 6px;
-    line-height: 1.3;
+.youtnote-plugin__notes-list.is-list .youtnote-plugin__timestamp.youtnote-plugin__timestamp--playable {
     align-self: flex-start;
 }
 
-.youtnote-plugin__notes-list.is-compact .youtnote-plugin__note-body-zone {
-    flex: 1 1 auto;
-    min-width: 0;
-    margin-top: 1.5px;
-}
-
-.youtnote-plugin__notes-list.is-compact .youtnote-plugin__markdown-note-body,
-.youtnote-plugin__notes-list.is-compact .youtnote-plugin__note-editor-container {
-    flex: 1 1 auto;
-    min-width: 0;
-    margin-top: 0;
-}
-
-/* One clipped line while collapsed; expanding keeps the full text and drops
-   back to normal flow. */
-.youtnote-plugin__notes-list.is-compact .youtnote-plugin__note-card:not(.expanded) .youtnote-plugin__markdown-note-body {
-    min-height: 0;
-    /* Tighter leading than the timeline card: a row should read as a row,
-       not as a shrunken card. The inherited max-height then lands on whole
-       lines of this leading, not on the roomier 1.5 of the card. */
+/* A row reads with tighter leading than a card; the folded clamp then lands on
+   whole lines of this leading. */
+.youtnote-plugin__notes-list.is-list .youtnote-plugin__note-card:not(.expanded) .youtnote-plugin__markdown-note-body {
     line-height: 1.35;
-    white-space: nowrap;
-    text-overflow: ellipsis;
 }
 
-/* A compact row is one line only at one-line density: the density axis wins
-   over the row style, which is what keeps the two independent. */
-.youtnote-plugin__notes-list.is-compact.is-density-two-line .youtnote-plugin__note-card:not(.expanded) .youtnote-plugin__markdown-note-body,
-.youtnote-plugin__notes-list.is-compact.is-density-full .youtnote-plugin__note-card:not(.expanded) .youtnote-plugin__markdown-note-body {
-    max-height: none;
-    white-space: normal;
-    overflow: visible;
-    text-overflow: clip;
-}
-
-.youtnote-plugin__notes-list.is-compact.is-density-two-line .youtnote-plugin__note-card:not(.expanded) .youtnote-plugin__markdown-note-body > * {
-    display: -webkit-box;
-    -webkit-box-orient: vertical;
-    -webkit-line-clamp: 2;
-    line-clamp: 2;
-    overflow: hidden;
-    white-space: normal;
-}
-
-.youtnote-plugin__notes-list.is-compact.is-density-full .youtnote-plugin__note-card:not(.expanded) .youtnote-plugin__markdown-note-body > * {
-    display: block;
-    white-space: normal;
-    overflow: visible;
-    text-overflow: clip;
-}
-
-/* The renderer wraps the text in <p>/<ul>/... blocks, so the ellipsis has to be
-   on those too: an outer div with text-overflow set never sees the overflow. */
-.youtnote-plugin__notes-list.is-compact .youtnote-plugin__note-card:not(.expanded) .youtnote-plugin__markdown-note-body > * {
+/* The renderer wraps the text in <p>/<ul>/… blocks. The clamp folds them as
+   text, so they carry no margins of their own inside a folded row. */
+.youtnote-plugin__notes-list.is-list .youtnote-plugin__note-card:not(.expanded) .youtnote-plugin__markdown-note-body > * {
     margin: 0;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
 }
 
-.youtnote-plugin__notes-list.is-compact .youtnote-plugin__note-card.expanded .youtnote-plugin__markdown-note-body,
-.youtnote-plugin__notes-list.is-compact .youtnote-plugin__note-card.expanded .youtnote-plugin__markdown-note-body > * {
-    white-space: normal;
-    overflow: visible;
-    text-overflow: clip;
-}
-
-/* An open compact row shows all of its text: no cap left over from the row. */
-.youtnote-plugin__notes-list.is-compact .youtnote-plugin__note-card.expanded .youtnote-plugin__markdown-note-body {
-    max-height: none;
-}
-
-/* General notes render a full markdown block; the compact cap is for the
-   one-line timestamp row only, so let this body take its natural height. */
-.youtnote-plugin__notes-list.is-compact .youtnote-plugin__note-card.youtnote-plugin__general-note .youtnote-plugin__markdown-note-body {
-    min-height: 0;
-    max-height: none;
+/* A general note renders a full markdown block rather than one row of text:
+   it keeps the readable leading. */
+.youtnote-plugin__notes-list.is-list .youtnote-plugin__note-card.youtnote-plugin__general-note .youtnote-plugin__markdown-note-body {
     line-height: 1.5;
-    white-space: normal;
-    text-overflow: clip;
 }
+
 
 /* On a phone the edit buttons are the only way out of the editor: keep them at
    a comfortable size and give the glyphs room, instead of letting the narrow
@@ -1482,7 +1359,7 @@ to avoid conflicts with other plugins */
 }
 
 /* Mobile needs a bigger tap target than a 26px row */
-.is-mobile .youtnote-plugin__notes-list.is-compact .youtnote-plugin__note-card {
+.is-mobile .youtnote-plugin__notes-list.is-list .youtnote-plugin__note-card {
     padding-top: 6px;
     padding-bottom: 6px;
 }
@@ -1517,117 +1394,69 @@ to avoid conflicts with other plugins */
     font-weight: 600;
 }
 
-/* Clickable timestamp: a pill with a play triangle, so "this plays" is visible
-   before the first tap (a touch screen has no hover to teach it). */
-.youtnote-plugin__timestamp--playable {
-    display: inline-flex;
-    align-items: center;
-    gap: 5px;
-    min-height: 26px;
-    margin: 4px 0 0;
-    padding: 0 6px;
-    border: 1px solid var(--background-modifier-border);
-    border-radius: var(--radius-s);
-    background-color: var(--background-secondary);
-    color: var(--text-muted);
-    white-space: nowrap;
-    cursor: var(--cursor-link);
-    user-select: none;
-    transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
-}
-
-/* A 26px pill is still too small to hit with a thumb: this invisible box grows
-   the touch area to 44px without changing the layout. */
-.youtnote-plugin__timestamp--playable::after {
-    content: "";
-    position: absolute;
-    top: 50%;
-    left: 50%;
-    width: 100%;
-    min-width: 44px;
-    height: 44px;
-    transform: translate(-50%, -50%);
-}
-
-.youtnote-plugin__timestamp--playable:hover,
-.youtnote-plugin__timestamp--playable:active,
-.youtnote-plugin__timestamp--playable:focus-visible {
-    background-color: var(--background-modifier-hover);
-    border-color: var(--interactive-accent);
-    color: var(--text-normal);
-    outline: none;
-}
-
-.youtnote-plugin__timestamp-play-icon {
-    flex: 0 0 auto;
-    width: 0;
-    height: 0;
-    border-style: solid;
-    border-width: 4.5px 0 4.5px 7px;
-    border-color: transparent transparent transparent var(--interactive-accent);
-}
-
-/* Plain text timestamp: no pill, so the rail reads as one quiet column */
+/* ---------------------------------------------------------------------------
+   Timestamp
+   One element, one look: a quiet pill with a play triangle. It is the play
+   affordance, and it has to read as one before the first tap — a bare number
+   reads as a label, and a touch screen has no hover to teach it. The pill is
+   also the column width of the list layout, so every row's text starts at the
+   same x even when a timestamp runs longer than its neighbours.
+   --------------------------------------------------------------------------- */
 .youtnote-plugin__timestamp {
     position: relative;
-    background-color: transparent;
-    border: none;
-    border-radius: 0;
-    font-family: var(--font-monospace);
-    font-size: var(--font-text-size);
-    /* 1.1 keeps the digits tight; the header row is stretched to the body's
-       first line so both still start at the same height. */
-    line-height: 1.1;
-    /* The gap before the digits lives here, not on the card: home themes reset
-       card padding with `padding: 0`, which clipped the first digit. */
-    padding: 8px 0 0 var(--youtnote-note-rail-indent);
-    min-width: var(--youtnote-note-rail-width);
-    box-sizing: border-box;
-    color: var(--text-muted);
-    white-space: nowrap;
-    cursor: var(--cursor-link);
-    transition: color 0.15s ease;
-}
-
-.youtnote-plugin__timestamp:hover {
-    background-color: transparent;
-    border-color: transparent;
-    color: var(--interactive-accent);
-}
-
-/* ...but the playable one keeps its pill on hover (see above). */
-.youtnote-plugin__timestamp.youtnote-plugin__timestamp--playable:hover {
-    background-color: var(--background-modifier-hover);
-    border-color: var(--interactive-accent);
-    color: var(--text-normal);
-}
-
-/* ---------------------------------------------------------------------------
-   Playable timestamp pill
-   The rail is the play affordance, and it has to look like one before the
-   first tap: a quiet pill with a play triangle. A bare number reads as a
-   label, and a touch device has no hover to reveal that it is a button.
-   --------------------------------------------------------------------------- */
-.youtnote-plugin__timestamp.youtnote-plugin__timestamp--playable {
     display: inline-flex;
     align-items: center;
     gap: var(--size-4-1);
-    /* The pill is the visible box; the pseudo-element below grows the touch
-       target to 44px without changing the row height. */
-    position: relative;
-    min-width: var(--youtnote-note-rail-width);
+    min-width: var(--youtnote-note-ts-width);
     min-height: 26px;
     margin-top: 4px;
-    padding: 0 6px;
+    /* The left padding lives here, not on the card: home themes reset card
+       padding with `padding: 0`, which clipped the first digit. */
+    padding: 0 6px 0 var(--youtnote-note-ts-indent);
+    box-sizing: border-box;
     border: var(--border-width) solid var(--background-modifier-border);
     border-radius: 6px;
     background-color: var(--background-secondary);
+    font-family: var(--font-monospace);
+    font-size: var(--font-ui-small);
+    line-height: 1.3;
     color: var(--text-muted);
+    white-space: nowrap;
+    cursor: var(--cursor-link);
     /* One tap selects nothing and copies nothing: this is a button. */
     user-select: none;
     -webkit-user-select: none;
     -webkit-tap-highlight-color: transparent;
     transition: background-color 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+}
+
+/* A 26px pill is too small to hit with a thumb: this invisible box grows the
+   touch target to 44px without changing the layout. */
+.youtnote-plugin__timestamp::after {
+    content: '';
+    position: absolute;
+    top: 50%;
+    left: 0;
+    right: 0;
+    height: 44px;
+    transform: translateY(-50%);
+}
+
+.youtnote-plugin__timestamp:hover {
+    background-color: var(--background-modifier-hover);
+    border-color: var(--interactive-accent);
+    color: var(--text-normal);
+}
+
+.youtnote-plugin__timestamp:active {
+    background-color: var(--background-modifier-active-hover);
+    border-color: var(--interactive-accent);
+    color: var(--interactive-accent);
+}
+
+.youtnote-plugin__timestamp:focus-visible {
+    outline: 2px solid var(--interactive-accent);
+    outline-offset: 1px;
 }
 
 /* The play triangle: a CSS shape, so it does not depend on setIcon or on a
@@ -1642,39 +1471,17 @@ to avoid conflicts with other plugins */
     opacity: 0.8;
 }
 
-.youtnote-plugin__timestamp.youtnote-plugin__timestamp--playable:hover {
-    background-color: var(--background-modifier-hover);
-    border-color: var(--interactive-accent);
-    color: var(--text-normal);
-}
-
-.youtnote-plugin__timestamp.youtnote-plugin__timestamp--playable:active {
-    background-color: var(--background-modifier-active-hover);
-    border-color: var(--interactive-accent);
-    color: var(--interactive-accent);
-}
-
-.youtnote-plugin__timestamp.youtnote-plugin__timestamp--playable:focus-visible {
-    outline: 2px solid var(--interactive-accent);
-    outline-offset: 1px;
-}
-
 /* A small margin keeps the digits off the pill edge without shrinking the row */
 .youtnote-plugin__timestamp-text {
     line-height: 1;
 }
 
-/* 44px touch target, invisible: the pill stays 26px tall in the layout. */
-.youtnote-plugin__timestamp.youtnote-plugin__timestamp--playable::after {
-    content: '';
-    position: absolute;
-    /* Centre a 44px tall box on the pill */
-    top: 50%;
-    left: 0;
-    right: 0;
-    height: 44px;
-    transform: translateY(-50%);
+/* Editing the timestamp in place: same box, no play affordance. */
+.youtnote-plugin__timestamp.youtnote-plugin__timestamp-editing {
+    padding-top: 0;
+    cursor: text;
 }
+
 
 /* ---------------------------------------------------------------------------
    Editing actions: a fixed rail beside the editor
@@ -1688,21 +1495,17 @@ to avoid conflicts with other plugins */
    this layout cannot leak into a reading row (and vice versa).
    --------------------------------------------------------------------------- */
 /* Editing: one line across the whole card holding the timestamp and the two
-   buttons, then the text underneath at the same x as a reading note.
-   The head spans both columns — inside the 40px rail the timestamp and two
-   36px buttons cannot share a line — and the body-zone keeps the rail offset
-   explicitly, because it no longer sits in the grid's second column.
+   buttons, then the text underneath, flush with the card's own edge.
 
-   `display: grid` is restated on purpose: the compact list turns a card into a
-   flex container, and in a flex container `grid-column` / `grid-row` are
-   silently ignored — which is why the head kept sitting at the left of a flex
-   row no matter what column it claimed. */
-.youtnote-plugin__note-card.is-editing,
-.youtnote-plugin__notes-list.is-compact .youtnote-plugin__note-card.is-editing {
+   `display: grid` is restated on purpose: a theme (or a layout block) may turn
+   a card into a flex container, and in a flex container `grid-column` /
+   `grid-row` are silently ignored — which is why the head kept sitting at the
+   left of a flex row no matter what column it claimed. */
+.youtnote-plugin__note-card.is-editing {
     position: relative;
     display: grid;
     grid-template-columns: auto minmax(0, 1fr);
-    column-gap: var(--youtnote-note-rail-gap);
+    column-gap: var(--youtnote-note-ts-gap);
     row-gap: 0.5em;
 }
 
@@ -1713,7 +1516,7 @@ to avoid conflicts with other plugins */
     width: 100%;
     display: flex;
     align-items: center;
-    gap: var(--youtnote-note-rail-gap);
+    gap: var(--youtnote-note-ts-gap);
     min-width: 0;
     /* The buttons are the priority on this line: the timestamp gives way. */
     flex-wrap: nowrap;
@@ -1734,16 +1537,16 @@ to avoid conflicts with other plugins */
     margin-left: auto;
 }
 
-/* The line below the head. It keeps the rail offset by hand: the head spans
-   the grid, so this block starts at the card's left edge and has to indent
-   itself to line up with a reading note's text column. */
+/* The line below the head, across the whole card. No indent: there is no rail
+   to line up with any more, so the editor starts where the row starts. */
 .youtnote-plugin__note-card.is-editing .youtnote-plugin__note-body-zone {
     display: block;
     grid-column: 1 / -1;
     grid-row: 2;
     min-width: 0;
-    padding: 0 25px 10px;
+    padding: 0 0 var(--size-4-1);
 }
+
 
 /* The editor is one block of text: no rail indent to repeat inside it. */
 .youtnote-plugin__note-card.is-editing .youtnote-plugin__obsidian-editor-container {
@@ -1962,10 +1765,9 @@ to avoid conflicts with other plugins */
        is computed from, so opening a note never reflows the line that was
        already visible. */
     line-height: var(--youtnote-note-line-height, 1.5);
-    /* Shared with the editor below, see --youtnote-note-top-gap. Margin, not
-       padding: the element is border-box, so padding here only squeezed the
-       two preview lines instead of adding the gap. */
-    margin-top: var(--youtnote-note-top-gap);
+    /* Shared with the editor below, see --youtnote-note-ts-gap: the first line
+       of text lines up with the middle of the timestamp pill beside it. */
+    margin-top: var(--youtnote-note-text-gap);
     /* Collapsed preview: exactly two lines.
        Obsidian's Chromium drops `display: -webkit-box` (measured: the
        declaration is thrown away, even with !important inline), so the
@@ -2131,9 +1933,9 @@ to avoid conflicts with other plugins */
     width: 100%;
     border-radius: 0;
     background-color: transparent;
-    /* Same 1em gap the preview gets from its padding-top: margin here keeps
-       min-height meaning "text area" instead of being inflated by the gap. */
-    margin-top: var(--youtnote-note-top-gap);
+    /* The same gap the preview gets: margin here keeps min-height meaning
+       "text area" instead of being inflated by the gap. */
+    margin-top: var(--youtnote-note-text-gap);
     padding: 0;
     --embed-border-start: 0px;
 }
@@ -2421,58 +2223,46 @@ button.youtnote-plugin__add-btn {
 }
 
 /* ---------------------------------------------------------------------------
-   Card layout (Note style → Cards)
+   Card layout (Note settings → Cards)
 
    Ported from `main`, where this *was* the notes list: a bordered box per note,
-   the timestamp as a small framed pill in the header, a one-line gap, then the
-   text on its own inset panel. Everything below restates those rules under
-   `.is-card` so the row styles (`timeline`, `compact`) keep theirs untouched.
-
-   Three deliberate departures from main-v1, each marked where it happens:
-   the collapsed body folds by line count instead of `max-height`, the head has
-   a row of its own that the edit buttons share, and the card grid is left as
-   main had it (`display: flex`) rather than a rail — see the wide-pane note at
-   the end of this block.
+   the timestamp as a small framed pill in its header, a one-line gap, then the
+   text on its own inset panel. The box is the only thing this block adds on
+   top of the base card; the states (open, active, playing, folded, editing)
+   are defined once for every layout, so nothing here restates them.
    --------------------------------------------------------------------------- */
 .youtnote-plugin__notes-list.is-card {
     gap: var(--size-4-2);
     padding: var(--size-4-2) var(--size-4-2) var(--size-4-4);
-    /* Wide-screen rule at the end asks how wide the note column is, not how
-       wide the window is: the pane is resizable on desktop and is the whole
-       screen on a phone. A named container is queryable only on the list. */
+    /* The wide-pane rules ask how wide the note column is, not how wide the
+       window is: the pane is resizable on desktop and is the whole screen on
+       a phone. A named container is queryable only on the list. */
     container-type: inline-size;
     container-name: youtnote-notes;
 }
 
-/* The box: fill, border, radius, 12px all round — main's card, unchanged. */
+/* The box: fill, border, radius, 12px all round — main's card, unchanged. The
+   one structural change is `flex-direction: column`: a card stacks its header
+   above its text instead of putting them side by side. */
 .youtnote-plugin__notes-list.is-card .youtnote-plugin__note-card {
     display: flex;
     flex-direction: column;
-    /* The row styles set a 1em row-gap on every card; a card's own spacing is
-       its header margin and the body's padding, and the gap would stack on top
-       of both (measured: 24px between the pill and the text panel). */
+    align-items: stretch;
     row-gap: 0;
     padding: var(--size-4-3);
     background-color: var(--background-secondary);
     border: var(--border-width) solid var(--background-modifier-border);
     border-radius: var(--radius-m);
-    cursor: var(--cursor-link);
     transition: background-color 0.15s ease, border-color 0.15s ease;
 }
 
-.youtnote-plugin__notes-list.is-card .youtnote-plugin__note-card:hover {
-    background-color: var(--background-modifier-hover);
-}
-
-/* Selecting a note marks its frame on main, it does not fill it. Ink and
-   surface still move together: a selected card also reads brighter. */
+/* Selecting a note marks its frame, it does not fill it. The playing note does
+   the same: a 2px bar on the left edge sat inside the border and read as a
+   second, broken edge. */
 .youtnote-plugin__notes-list.is-card .youtnote-plugin__note-card.youtnote-plugin__active-note {
     border-color: var(--interactive-accent);
 }
 
-/* The note the video is playing. Main's row styles drew a 2px bar on the left
-   edge; on a box that bar sits inside the border and reads as a second, broken
-   edge, so the frame takes the mark and the bar is dropped. */
 .youtnote-plugin__notes-list.is-card .youtnote-plugin__note-card.youtnote-plugin__playing-note::before {
     content: none;
 }
@@ -2481,25 +2271,12 @@ button.youtnote-plugin__add-btn {
     border-color: var(--interactive-accent);
 }
 
-/* An open note reads brighter. Only the colour changes — no size, no weight —
-   so the line box stays where it was. */
-.youtnote-plugin__notes-list.is-card .youtnote-plugin__note-card.expanded,
-.youtnote-plugin__notes-list.is-card .youtnote-plugin__note-card.expanded:hover {
-    background-color: var(--background-modifier-hover);
-}
-
 /* General note (timestamp-less, pinned to top): a tinted banner, as on main. */
 .youtnote-plugin__notes-list.is-card .youtnote-plugin__note-card.youtnote-plugin__general-note {
     background-color: var(--background-primary-alt, var(--background-primary));
 }
 
-.youtnote-plugin__notes-list.is-card .youtnote-plugin__note-card.youtnote-plugin__general-note:hover {
-    background-color: var(--background-modifier-hover);
-}
-
-/* Header: the timestamp pill, and the edit buttons on their own line while
-   editing. It is a block, not the row styles' two-column grid — a card stacks
-   its header above its text. */
+/* Header: a block above the text, not the list layout's timestamp column. */
 .youtnote-plugin__notes-list.is-card .youtnote-plugin__note-header {
     display: flex;
     align-items: center;
@@ -2510,148 +2287,64 @@ button.youtnote-plugin__add-btn {
     color: var(--text-normal);
 }
 
-/* The chevron stays in the DOM (setIcon renders it) but stays out of sight,
-   as in the row styles: the fold state is shown by the card, not by a caret. */
-.youtnote-plugin__notes-list.is-card .youtnote-plugin__note-header-icon {
-    display: none;
-}
-
-/* Timestamp: main's framed pill. The play triangle the row styles add belongs
-   to the rail, where the number needs to look like a control; inside a card
-   the pill is already the button, so only the digits go in it. */
+/* The timestamp is the same pill as in the list, one step smaller and inside
+   the card's frame. No play triangle here: on a row it marks the number as a
+   control in a column of plain numbers; in a card the pill is already alone
+   on its line, so the glyph would only add noise. */
 .youtnote-plugin__notes-list.is-card .youtnote-plugin__timestamp {
-    display: inline-flex;
-    align-items: center;
-    gap: var(--size-4-1);
-    min-width: 0;
     min-height: 0;
     margin-top: 0;
-    padding: var(--size-2-1) var(--size-2-3);
-    border: var(--border-width) solid var(--background-modifier-border);
-    border-radius: var(--radius-s);
-    background-color: var(--background-primary);
-    font-family: var(--font-monospace);
     font-size: var(--font-smaller);
-    line-height: 1.3;
-    color: var(--text-muted);
-    white-space: nowrap;
-    cursor: var(--cursor-link);
-    transition: background-color 0.15s ease, border-color 0.15s ease;
-}
-
-.youtnote-plugin__notes-list.is-card .youtnote-plugin__timestamp:hover {
-    background-color: var(--background-modifier-hover);
-    border-color: var(--interactive-accent);
-    color: var(--text-muted);
 }
 
 .youtnote-plugin__notes-list.is-card .youtnote-plugin__timestamp-play-icon {
     display: none;
 }
 
-/* While editing, the two buttons take the header's line at its right end. */
-.youtnote-plugin__notes-list.is-card .youtnote-plugin__note-card.is-editing > .youtnote-plugin__note-edit-head {
-    display: flex;
-    align-items: center;
-    width: 100%;
-    margin-bottom: var(--size-4-2);
+/* The text sits on its own inset panel of the note colour, 8px in from the
+   card's frame: main's body block, unchanged. Its top margin goes: a card
+   stacks the two, so the gap that levels the text with the pill on a row
+   would just be an empty line between the pill and the panel. */
+.youtnote-plugin__notes-list.is-card .youtnote-plugin__markdown-note-body,
+.youtnote-plugin__notes-list.is-card .youtnote-plugin__note-editor-container,
+.youtnote-plugin__notes-list.is-card .youtnote-plugin__obsidian-editor-container {
+    margin-top: 0;
 }
 
-/* The text sits on its own inset panel of the note colour, 8px in from the
-   card's frame: main's body block, unchanged.
-
-   Its top margin is the one thing that does not carry over. On a row, the
-   body is pulled down by --youtnote-note-top-gap so its first line meets the
-   timestamp beside it; a card stacks the two, so that gap would just be an
-   empty line between the pill and the panel. */
 .youtnote-plugin__notes-list.is-card .youtnote-plugin__note-card .youtnote-plugin__markdown-note-body {
-    margin-top: 0;
     /* Two lines tall even when the note is one, as on main: the panel is a
        fixed field for text, and a one-line note shrinking it made the card
-       look like it had lost something. The row styles use 1.5em on purpose —
+       look like it had lost something. A row keeps the 1.5em floor instead —
        there a two-line floor made every short row look like it hid text. */
     min-height: 3em;
     padding-block: var(--size-4-1);
     padding-inline: var(--size-4-2);
     border-radius: var(--radius-m);
     background-color: var(--background-primary);
-    font-family: var(--font-text);
-    font-size: var(--font-text-size);
-    color: var(--text-muted);
+}
+
+/* A card's folded text keeps the roomier leading of the panel; the list
+   layout's 1.35 is a row's, not a card's. */
+.youtnote-plugin__notes-list.is-card .youtnote-plugin__note-card:not(.expanded) .youtnote-plugin__markdown-note-body {
     line-height: 1.5;
-    word-wrap: break-word;
-    overflow-wrap: break-word;
 }
 
-/* Folded: two lines and the ellipsis at the cut.
-   Main capped this with a -webkit-box and -webkit-line-clamp, which is what
-   draws the "…". The row styles later replaced that with a max-height because
-   Obsidian's Chromium threw the -webkit-box away; on a card that trade was bad:
-   a max-height measures *height*, so a note written with blank lines (several
-   <p>s) was cut wherever two lines of text happened to end, mid-paragraph and
-   with no ellipsis. A clamp counts lines, so paragraphs fold like text. */
-.youtnote-plugin__notes-list.is-card .youtnote-plugin__note-card.is-reading:not(.expanded) .youtnote-plugin__markdown-note-body {
-    position: relative;
-    display: -webkit-box;
-    -webkit-box-orient: vertical;
-    -webkit-line-clamp: var(--youtnote-collapsed-lines);
-    line-clamp: var(--youtnote-collapsed-lines);
-    overflow: hidden;
-}
-
-/* No gradient over the cut: the clamp already draws the ellipsis, and the
-   fade it replaced ended in --background-primary on a --background-secondary
-   card — a black block in the corner. */
-.youtnote-plugin__notes-list.is-card .youtnote-plugin__note-card.is-reading:not(.expanded) .youtnote-plugin__markdown-note-body::after {
-    content: none;
-}
-
-/* Open: the whole note, brighter. The clamp has to be told it is over. */
-.youtnote-plugin__notes-list.is-card .youtnote-plugin__note-card.expanded .youtnote-plugin__markdown-note-body {
-    display: block;
-    color: var(--text-normal);
-    -webkit-line-clamp: none;
-    line-clamp: none;
-    overflow: visible;
-    cursor: var(--cursor);
-}
-
-/* Paragraphs half a line apart, as on main: at 1em a note written with blank
-   lines spent most of a two-line preview on empty space. */
-.youtnote-plugin__notes-list.is-card .youtnote-plugin__markdown-note-body p {
-    margin: 0.5em 0;
-}
-
-/* The body zone is the grid cell the row styles use to keep the text off the
-   rail. A card stacks, so the cell is just the flow: no margin of its own, the
-   text panel carries the spacing. */
-.youtnote-plugin__notes-list.is-card .youtnote-plugin__note-body-zone {
-    position: relative;
-    min-width: 0;
-    min-height: 0;
-    align-self: auto;
-    margin-top: 0;
-}
-
-/* Main's row styles inset the editing body by 25px on both sides to keep it
-   clear of the rail; a card has no rail, and that inset is what made the
-   editor look shifted in from the frame. */
-.youtnote-plugin__notes-list.is-card .youtnote-plugin__note-card.is-editing .youtnote-plugin__note-body-zone {
-    margin-top: 0;
-    padding: 0;
-}
-
-/* A note being edited keeps the card's own box: the editor is the text panel,
-   so it is padded like one — and, for the same reason as the preview above,
-   it does not carry the row's top gap. */
+/* The editor is the text panel too, so it is padded and filled like one. */
 .youtnote-plugin__notes-list.is-card .youtnote-plugin__note-editor-container,
 .youtnote-plugin__notes-list.is-card .youtnote-plugin__obsidian-editor-container {
-    margin-top: 0;
     padding-block: var(--size-4-1);
     padding-inline: var(--size-4-2);
     border-radius: var(--radius-m);
     background-color: var(--background-primary);
 }
+
+/* A card stacks, so the body zone is plain flow: no placement of its own. */
+.youtnote-plugin__notes-list.is-card .youtnote-plugin__note-body-zone {
+    align-self: auto;
+    margin-top: 0;
+    padding: 0;
+}
+
 
 .youtnote-plugin__base-modal-buttons .youtnote-plugin__modal-button--primary {
     background-color: var(--interactive-accent);

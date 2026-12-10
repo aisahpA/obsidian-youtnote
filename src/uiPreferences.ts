@@ -20,15 +20,21 @@ export type NoteDensity = 'two-line' | 'full';
 /**
  * How the notes list looks.
  *
- * `timeline` is a row per note with the timestamp on a rail; `compact` is the
- * same row squeezed to one line; `card` is a box per note with its own frame
- * and the timestamp above the text. Three values, one control: they are three
- * degrees of the same reading surface, not three unrelated switches.
+ * Two layouts, one axis: `list` is a plain row over a shared surface — the
+ * timestamp on the left, the text beside it — and `card` is a box per note
+ * whose own frame, fill and inner text panel separate it from the list. They
+ * differ in whether a note owns a surface, nothing else; the row rules the
+ * list uses are also what the card is built from, so every state (folded,
+ * open, playing, editing) is defined once.
+ *
+ * `timeline` (rows over a vertical spine) and the old `compact` one-liner were
+ * retired into `list`: they differed only in the spine and a few paddings,
+ * which made three names for one reading surface and three places to fix a bug.
  */
-export type NoteStyle = 'timeline' | 'card' | 'compact';
+export type NoteStyle = 'list' | 'card';
 
-/** The order the style button walks: rows → boxes → one-liners → rows. */
-export const NOTE_STYLES: readonly NoteStyle[] = ['timeline', 'card', 'compact'];
+/** The order the style button walks: rows → boxes → rows. */
+export const NOTE_STYLES: readonly NoteStyle[] = ['list', 'card'];
 
 export interface UiPreferences {
 	density: NoteDensity;
@@ -37,10 +43,24 @@ export interface UiPreferences {
 
 export const DEFAULT_UI_PREFERENCES: UiPreferences = {
 	density: 'two-line',
-	style: 'timeline',
+	style: 'list',
 };
 
 const STORAGE_KEY = 'youtnote-ui-preferences';
+
+/**
+ * Maps a style saved by an older build onto the value that replaced it.
+ *
+ * Both retired layouts were rows: `timeline` sat on a spine, `compact` was the
+ * same row squeezed to one line, and `list` is that row without the spine. A
+ * stored value must land on `list` rather than fall through to the default —
+ * a device the user had set to `compact` should not come back as `card`.
+ */
+function mergeStyle(raw: unknown): NoteStyle {
+	if (raw === 'list' || raw === 'card') return raw;
+	if (raw === 'timeline' || raw === 'compact') return 'list';
+	return DEFAULT_UI_PREFERENCES.style;
+}
 
 /**
  * Mirrors the persisted shape so a value written by an older or a broken build
@@ -50,14 +70,11 @@ const STORAGE_KEY = 'youtnote-ui-preferences';
 export function mergeUiPreferences(raw: unknown): UiPreferences {
 	const source = raw && typeof raw === 'object' ? raw as Record<string, unknown> : {};
 	const density = source.density;
-	const style = source.style;
 	return {
 		density: density === 'two-line' || density === 'full'
 			? density
 			: DEFAULT_UI_PREFERENCES.density,
-		style: style === 'compact' || style === 'timeline' || style === 'card'
-			? style
-			: DEFAULT_UI_PREFERENCES.style,
+		style: mergeStyle(source.style),
 	};
 }
 
@@ -99,8 +116,8 @@ export function cycleNoteDensity(current: NoteDensity): NoteDensity {
 }
 
 /**
- * One tap walks the three styles in a fixed order. It never lands on the same
- * value twice: whichever style the list is in, the next one follows it.
+ * One tap walks the two layouts in a fixed order. It never lands on the same
+ * value twice: whichever layout the list is in, the next one follows it.
  */
 export function cycleNoteStyle(current: NoteStyle): NoteStyle {
 	const index = NOTE_STYLES.indexOf(current);
@@ -109,15 +126,13 @@ export function cycleNoteStyle(current: NoteStyle): NoteStyle {
 
 /** Icons come from lucide through Obsidian's setIcon; names must exist there. */
 export const STYLE_ICONS: Record<NoteStyle, string> = {
-	timeline: 'layout-list',
+	list: 'layout-list',
 	card: 'layout-grid',
-	compact: 'align-left',
 };
 
 export const STYLE_LABELS: Record<NoteStyle, string> = {
-	timeline: 'Rows',
+	list: 'List',
 	card: 'Cards',
-	compact: 'Compact',
 };
 
 /** Icons come from lucide through Obsidian's setIcon; names must exist there. */
