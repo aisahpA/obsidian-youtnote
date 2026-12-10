@@ -92,6 +92,11 @@ function getStickyStripBottom(scope: HTMLElement): number | null {
 /** Breathing room between the pinned player and the row revealed under it. */
 export const NOTE_REVEAL_GAP = 8;
 
+/**
+ * The fold rule, as one line: a tap that follows another within the
+ * double-click window is the second half of that gesture, not a new one.
+ */
+
 export const YoutubePluginView: React.FC<YoutubePluginViewProps> = ({ 
     app,
     view,
@@ -251,8 +256,17 @@ export const YoutubePluginView: React.FC<YoutubePluginViewProps> = ({
     const isTranscriptFollowing = settings.autoScrollTranscript && followTranscriptPlayback;
     const isFetchingTranscript = videoTaskState.transcriptPhase !== null || videoTaskState.aiPhase === 'fetching-transcript';
 
-    // State for expanded notes
-    const [expandedNotes, setExpandedNotes] = useState<Set<NoteId>>(new Set());
+    /**
+     * The one row this list is "on", if any:  the note that is open (read) and
+     * lit at the same time.
+     *
+     * There used to be two sets, a highlight that every gesture wrote and an
+     * expanded set written by some of the same gestures, so the list could show
+     * a note lit but folded, or folded and still lit after a search hid it. One
+     * id is the whole rule: touching a row puts it here, folding it takes it
+     * away, and nothing else in the view keeps a second opinion.
+     */
+    const [currentNoteId, setCurrentNoteId] = useState<NoteId | null>(null);
     
     // State for active/highlighted note (last note that triggered a seek)
     // Missing values fall back to the per-device defaults so an embedder that
@@ -262,8 +276,6 @@ export const YoutubePluginView: React.FC<YoutubePluginViewProps> = ({
         saveUiPreferences(next);
     });
 
-    const [activeNoteId, setActiveNoteId] = useState<NoteId | null>(null);
-    
     // State for newly created note (to trigger scroll into view)
     const [newlyCreatedNoteId, setNewlyCreatedNoteId] = useState<NoteId | null>(null);
     
@@ -279,6 +291,11 @@ export const YoutubePluginView: React.FC<YoutubePluginViewProps> = ({
     // State for resizable panes
     const paneWidthStorageKey = 'youtnote-plugin__notes-left-pane-width';
     const containerRef = useRef<HTMLDivElement>(null);
+    /**
+     * When the last fold/open gesture started. A tap inside the double-click
+     * window stays out of it: after a row opens the list moves under the
+     * finger, so the second tap of a double click can land on any row.
+     */
     /**
      * Where the list stood when the editor took over. Restoring it on the way
      * out is what keeps "edit this note" from reading as "go back to the top".
@@ -408,11 +425,9 @@ export const YoutubePluginView: React.FC<YoutubePluginViewProps> = ({
     const EMBEDDING_BLOCKED_TITLE = 'Video cannot be played in Obsidian'
     const EMBEDDING_BLOCKED_MESSAGE = 'This video has embedding disabled by its creator and cannot be played within Obsidian. You can still add notes with manually added timestamps, but you\'ll need to watch the video on YouTube directly.'
 
-    // Reset expanded notes when video changes if not persisting
+    // A different video has a different list: the open row goes with the old one
     useEffect(() => {
-        if (!settings.persistExpandedState) {
-            setExpandedNotes(new Set());
-        }
+        setCurrentNoteId(null);
         // Clear search query when switching to a different video
         setSearchQuery('');
         setActiveTranscriptIndex(null);
@@ -438,24 +453,12 @@ export const YoutubePluginView: React.FC<YoutubePluginViewProps> = ({
         }
     }, [readOnly]);
     
-    // Handle singleExpandMode changes - collapse extra notes when switching to single mode
+    // A row can disappear while it is the open one (deleted, merged away). The
+    // open row is an id, not a copy, so the list finds it gone by itself.
     useEffect(() => {
-        if (settings.singleExpandMode && expandedNotes.size > 1) {
-            setExpandedNotes(prev => {
-                const next = new Set<NoteId>();
-                // Keep only the active note expanded, or the first expanded note if no active note
-                if (activeNoteId && prev.has(activeNoteId)) {
-                    next.add(activeNoteId);
-                } else {
-                    const firstExpanded = Array.from(prev)[0];
-                    if (firstExpanded) {
-                        next.add(firstExpanded);
-                    }
-                }
-                return next;
-            });
-        }
-    }, [settings.singleExpandMode, activeNoteId]);
+        if (!currentNoteId) return;
+        if (!activeVideoNotes.some(n => n.id === currentNoteId)) setCurrentNoteId(null);
+    }, [currentNoteId, activeVideoNotes]);
 
     // Use a ref for videos so we can access the latest state in the async onReady callback without adding it to dependencies
     const videosRef = useRef(videos);
@@ -843,34 +846,22 @@ export const YoutubePluginView: React.FC<YoutubePluginViewProps> = ({
         e.stopPropagation();
         if (isEditingNote(noteId)) return;
 
-        setExpandedNotes(prev => {
-            const next = new Set(prev);
-            if (next.has(noteId)) {
-                next.delete(noteId);
-            } else {
-                if (settings.singleExpandMode) {
-                    next.clear();
-                }
-                next.add(noteId);
-            }
-            return next;
-        });
-        // The mark follows the click, one row at a time, and folding does not
-        // take it away: the row you last touched is still the row you last
-        // touched, open or closed.
-        setActiveNoteId(noteId);
+        // Opening a row makes it the row; folding it lets go of every row. A
+        // folded row that stayed lit was the one state the list could not show
+        // honestly, because lit and open share the same colour.
+        setCurrentNoteId(prev => (prev === noteId ? null : noteId));
     };
 
     /** Timestamp block click: play from this note. General notes have no timestamp. */
     const handleNoteSeek = async (noteId: NoteId, timestampSec: number) => {
         if (timestampSec === -1) return;
-        setActiveNoteId(noteId);
+        setCurrentNoteId(noteId);
         await seekToTimestamp(timestampSec, 'note');
     };
 
     const handleNoteSelect = async (noteId: NoteId, timestampSec: number) => {
         // Select note without toggling expand/collapse (used for right-click)
-        setActiveNoteId(noteId);
+        setCurrentNoteId(noteId);
 
         // General notes have no timestamp — do not seek the player
         if (timestampSec === -1) return;
@@ -900,13 +891,9 @@ export const YoutubePluginView: React.FC<YoutubePluginViewProps> = ({
     const handleStartEdit = (noteId: NoteId, body: string) => {
         // Editing is the strongest form of "this is the row I am on"; leaving
         // it must not leave a stale mark on a row the reader has moved past.
-        setActiveNoteId(noteId);
-        setExpandedNotes(prev => {
-            const next = new Set(prev);
-            if (settings.singleExpandMode) next.clear();
-            next.add(noteId);
-            return next;
-        });
+        // Editing a row opens it: the editor needs the room, and the row the
+        // user is typing in is by definition the row the list is on.
+        setCurrentNoteId(noteId);
         const container = containerRef.current;
         const card = container?.querySelector<HTMLElement>(`[data-note-id="${noteId}"]`);
         editScrollRestoreRef.current = container
@@ -978,16 +965,8 @@ export const YoutubePluginView: React.FC<YoutubePluginViewProps> = ({
         // Mark as newly created for scroll into view
         setNewlyCreatedNoteId(newNoteId);
         
-        // Clear any previously selected note
-        setActiveNoteId(null);
-        
-        // Auto-expand the new note
-        setExpandedNotes(prev => {
-            const next = new Set(prev);
-            if (settings.singleExpandMode) next.clear();
-            next.add(newNoteId);
-            return next;
-        });
+        // The new note is the row now; the one open before gives way
+        setCurrentNoteId(newNoteId);
         // With the player pinned the editor's card is sticky, so it can sit in
         // the viewport while its top half is behind the player; leaving the
         // editor is where the list actually goes to the new note.
@@ -1021,16 +1000,8 @@ export const YoutubePluginView: React.FC<YoutubePluginViewProps> = ({
         // Mark as newly created for scroll into view
         setNewlyCreatedNoteId(newNoteId);
 
-        // Clear any previously selected note
-        setActiveNoteId(null);
-
-        // Auto-expand the new note
-        setExpandedNotes(prev => {
-            const next = new Set(prev);
-            if (settings.singleExpandMode) next.clear();
-            next.add(newNoteId);
-            return next;
-        });
+        // The new note is the row now; the one open before gives way
+        setCurrentNoteId(newNoteId);
         if (Platform.isMobile && settings.pinOnPhone) revealAfterEditRef.current = newNoteId;
         setEditingNoteId(newNoteId);
         setEditNoteBody('');
@@ -1123,7 +1094,7 @@ export const YoutubePluginView: React.FC<YoutubePluginViewProps> = ({
             const newNotes = notes.map(n => n.id === editingNoteId ? { ...n, bodyMarkdown: editNoteBody, updatedAt: new Date().toISOString() } : n)
                 .sort((a, b) => a.timestampSec - b.timestampSec);
             onUpdateNotes(newNotes);
-            setActiveNoteId(editingNoteId);
+            setCurrentNoteId(editingNoteId);
             setEditingNoteId(null);
             restoreEditScroll();
         }
@@ -1182,18 +1153,8 @@ export const YoutubePluginView: React.FC<YoutubePluginViewProps> = ({
         setEditingTimestampId(null);
         setTimestampError(null);
         
-        // Ensure the edited note remains selected after reordering
-        setExpandedNotes(prev => {
-            const next = new Set(prev);
-            if (settings.singleExpandMode) {
-                next.clear();
-            }
-            next.add(noteId);
-            return next;
-        });
-        
-        // Set as active note (for highlighting)
-        setActiveNoteId(noteId);
+        // The edited note stays the row after reordering, open and lit together
+        setCurrentNoteId(noteId);
 
         // Seek to the new timestamp in the player
         await seekToTimestamp(result.seconds, 'note');
@@ -1289,18 +1250,9 @@ export const YoutubePluginView: React.FC<YoutubePluginViewProps> = ({
                 onUpdateNotes(newNotes);
 
                 if (mergedTargetIds.length) {
-                    const [primaryTarget] = mergedTargetIds;
-                    setActiveNoteId(primaryTarget);
-                    setExpandedNotes(prev => {
-                        if (settings.singleExpandMode) {
-                            const next = new Set<NoteId>();
-                            next.add(primaryTarget);
-                            return next;
-                        }
-                        const next = new Set(prev);
-                        mergedTargetIds.forEach(id => next.add(id));
-                        return next;
-                    });
+                    // The merged note is open on its first group; the later ones
+                    // keep their text, they do not compete for the one open row.
+                    setCurrentNoteId(mergedTargetIds[0]);
                 }
                 showYoutnoteNotice(`Merged ${mergedTargetIds.length} group(s) of duplicates`, { duration: 2000 });
             },
@@ -1450,17 +1402,9 @@ export const YoutubePluginView: React.FC<YoutubePluginViewProps> = ({
             setShowTranscript(false);
             setSearchQuery('');
             setNewlyCreatedNoteId(newNoteId);
-            setActiveNoteId(newNoteId);
-            setExpandedNotes(prev => {
-                const next = new Set(prev);
-                if (settings.singleExpandMode) {
-                    next.clear();
-                }
-                next.add(newNoteId);
-                return next;
-            });
+            setCurrentNoteId(newNoteId);
         }
-    }, [activeVideoId, notes, onUpdateNotes, readOnly, renderMutationGuard, settings.switchToNotesAfterTranscriptNote, settings.singleExpandMode]);
+    }, [activeVideoId, notes, onUpdateNotes, readOnly, renderMutationGuard, settings.switchToNotesAfterTranscriptNote]);
 
     const handleSaveTranscriptEdit = useCallback((index: number, rawText: string) => {
         if (readOnly || !renderMutationGuard()) {
@@ -2161,8 +2105,8 @@ export const YoutubePluginView: React.FC<YoutubePluginViewProps> = ({
                                 app={app}
                                 view={view}
                                 note={note}
-                            isExpanded={expandedNotes.has(note.id)}
-                            isActive={activeNoteId === note.id}
+                            isExpanded={currentNoteId === note.id}
+                            isActive={currentNoteId === note.id}
                             isPlaying={playingNoteId === note.id}
                             isEditing={!readOnly && editingNoteId === note.id}
                             readOnly={readOnly}

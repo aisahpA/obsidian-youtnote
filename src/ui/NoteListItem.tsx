@@ -1,91 +1,15 @@
-import React, { useLayoutEffect, useRef, useEffect, useState, useCallback } from 'react';
+import React, { useRef, useEffect } from 'react';
 import classNames from 'classnames';
-import { MarkdownRenderer, Component, Platform, setIcon, Menu } from 'obsidian';
+import { MarkdownRenderer, Component, setIcon, Menu } from 'obsidian';
 import { ObsidianEditor } from './ObsidianEditor';
 import { formatNoteTimestamp, isSafeExternalUrl } from '../utils';
 import { ConfirmModal } from './MessageBoxes';
 import { NoteListItemProps } from '../types';
 
 // Component for markdown rendering
-const MarkdownNoteBody: React.FC<{ app: import('obsidian').App; body: string; sourcePath: string; onDoubleClick: () => void; readOnly: boolean; onOverflowChange?: (overflowing: boolean) => void }> = React.memo(({ app, body, sourcePath, onDoubleClick, readOnly, onOverflowChange }) => {
+const MarkdownNoteBody: React.FC<{ app: import('obsidian').App; body: string; sourcePath: string; readOnly: boolean }> = React.memo(({ app, body, sourcePath, readOnly }) => {
     const containerRef = useRef<HTMLDivElement>(null);
     const componentRef = useRef<Component | null>(null);
-
-    // Whether the rendered note is taller than the lines the collapsed row
-    // shows, i.e. whether there is anything left to unfold.
-    //
-    // scrollHeight cannot answer this: with -webkit-line-clamp the element's
-    // scroll height is the height of the clamped box, so a clamped note looked
-    // exactly as tall as its content. Measure the content instead.
-    useLayoutEffect(() => {
-        const el = containerRef.current;
-        if (!el || !onOverflowChange) return;
-
-        // Measuring the clamped box cannot work: its children are themselves
-        // clamped to the visible line count, so they report exactly the height
-        // that fits and every note looked complete.
-        //
-        // Measure the text instead, by laying out a copy of the same nodes with
-        // the clamp lifted. The copy is off-screen, invisible, shares the
-        // original's width, and never reaches the DOM tree the user sees.
-        const measure = () => {
-            const box = el.getBoundingClientRect();
-            const style = window.getComputedStyle(el);
-            const visibleHeight = box.height
-                - (parseFloat(style.paddingTop) || 0)
-                - (parseFloat(style.paddingBottom) || 0);
-            if (visibleHeight <= 0) {
-                onOverflowChange(false);
-                return;
-            }
-            let contentHeight = 0;
-            if (typeof document !== 'undefined' && document.body) {
-                const probe = document.createElement('div');
-                // Copy every property that can change how the text wraps.
-                probe.setAttribute('aria-hidden', 'true');
-                probe.style.cssText = [
-                    'position: absolute',
-                    'top: -10000px',
-                    'left: -10000px',
-                    'visibility: hidden',
-                    'pointer-events: none',
-                    'z-index: -1',
-                    `width: ${box.width}px`,
-                    `box-sizing: ${style.boxSizing}`,
-                    `padding-left: ${style.paddingLeft}`,
-                    `padding-right: ${style.paddingRight}`,
-                    `font: ${style.font}`,
-                    `font-size: ${style.fontSize}`,
-                    `line-height: ${style.lineHeight}`,
-                    `letter-spacing: ${style.letterSpacing}`,
-                    `word-spacing: ${style.wordSpacing}`,
-                    `text-align: ${style.textAlign}`,
-                    'white-space: normal',
-                ].join(';');
-                for (const child of Array.from(el.children)) {
-                    probe.appendChild(child.cloneNode(true));
-                }
-                document.body.appendChild(probe);
-                contentHeight = probe.getBoundingClientRect().height
-                    - (parseFloat(window.getComputedStyle(probe).paddingTop) || 0)
-                    - (parseFloat(window.getComputedStyle(probe).paddingBottom) || 0);
-                probe.remove();
-            } else {
-                // No DOM to measure against: assume the note may be longer, so
-                // the row stays openable instead of silently dead.
-                onOverflowChange(true);
-                return;
-            }
-            // 2px: sub-pixel rounding must not turn a fitting note into an
-            // expandable one, and must not hide the ellipsis of a real overflow.
-            onOverflowChange(contentHeight > visibleHeight + 2);
-        };
-        measure();
-        if (typeof ResizeObserver === 'undefined') return;
-        const ro = new ResizeObserver(measure);
-        ro.observe(el);
-        return () => ro.disconnect();
-    }, [body, onOverflowChange]);
 
     useEffect(() => {
         if (!containerRef.current) return;
@@ -117,7 +41,8 @@ const MarkdownNoteBody: React.FC<{ app: import('obsidian').App; body: string; so
         <div 
             ref={containerRef} 
             className="youtnote-plugin__markdown-note-body" 
-            onDoubleClick={onDoubleClick}
+            // No double-click handler here: a link opens on the first click,
+            // and the row itself never edits on a double click.
             onClick={(e) => {
                 // Links inside the note win over folding it: they are the one
                 // place where a click on the text has a meaning of its own.
@@ -145,12 +70,20 @@ const MarkdownNoteBody: React.FC<{ app: import('obsidian').App; body: string; so
 MarkdownNoteBody.displayName = 'MarkdownNoteBody';
 
 /**
+ * How long a click waits for a possible second one. Only the timestamp block
+ * still has a double click (edit the timestamp) next to a single click (play),
+ * and the browser delivers one click before the dblclick: without this window
+ * the seek would run again right before the editor showed up.
+ */
+const DOUBLE_CLICK_MS = 300;
+
+/**
  * The note's content column. It owns the "read" gesture and nothing else.
  *
- * The gesture used to live on the whole card, which made every leftover click
- * (a menu item dismissed, a timestamp, an icon) part of the range the editor's
- * scroll-into-view measured. A stable block that wraps exactly the reading
- * area gives the editor a small, predictable box to centre on.
+ * The click reach stops at the zone rather than the card: the timestamp block
+ * beside it is a separate hot zone, and a click meant for the play control
+ * must never fold the row. The zone itself is stretched over the whole row, so
+ * a row without text is still a row you can click.
  */
 const NoteBodyZone: React.FC<{
     onClick: (e: React.MouseEvent<HTMLDivElement>) => void;
@@ -200,18 +133,13 @@ export const NoteListItem: React.FC<NoteListItemProps> = React.memo(({
     onDelete
 }) => {
     const isEditingTimestamp = !readOnly && editingTimestampId === note.id;
-    const [bodyOverflows, setBodyOverflows] = useState(false);
-    // The measurement runs after paint, so the state survives an unchanged card
-    // instead of being reset to false on every render.
-    const handleBodyOverflowChange = useCallback((overflowing: boolean) => {
-        setBodyOverflows((prev) => (prev === overflowing ? prev : overflowing));
-    }, []);
+    // Two hot zones, and each one owns exactly one meaning:
+    //   timestamp -> click plays, double click edits the timestamp.
+    //   the rest of the row -> click opens or folds it.
+    // The row itself has no double click: editing is reached from the row's
+    // own edit action, so a fast tap can only ever open or fold.
 
-    // The card has three hot zones and they must not trigger each other:
-    //   timestamp -> play, body -> read, menu button -> actions.
-    // Everything below stops propagation at its own zone.
-
-    /** Timestamp block: seek the video. It never folds or highlights the card. */
+    /** Timestamp block: seek the video. Making it the row is not this click's job. */
     const handleTimestampClick = (e: React.MouseEvent) => {
         if (e.button !== 0) return;
         e.stopPropagation();
@@ -219,43 +147,31 @@ export const NoteListItem: React.FC<NoteListItemProps> = React.memo(({
     };
 
     /**
-     * Body: show the whole note in place. A second click folds it again.
-     * Links are filtered in the body zone itself: this handler sits on the zone
-     * that wraps the note, so a click anywhere else on the card (or on a link)
-     * cannot reach it and fold the card by accident.
+     * One click on the rest of a row makes it the row; a second click folds it.
+     * Every row answers, whatever it measures and whatever the density setting
+     * is: a row that silently ignores the click is the one thing a reader
+     * cannot predict. Density only decides how much a folded row shows.
      */
-    /**
-     * A note folds only when there is something to unfold: a note whose text
-     * already fits has nothing more to show, and toggling it would just make
-     * the row taller for no reason.
-     */
-    const canExpand = bodyOverflows;
-
     const handleBodyClick = (e: React.MouseEvent<HTMLElement>) => {
-        // An open row always closes on a click: that must never depend on the
-        // overflow measurement, or a note that was opened stays open forever.
-        // A closed row only opens when there is something hidden.
-        if (!isEditing && !isExpanded && !canExpand) return;
+        if (isEditing) return;
         onToggleExpand(e, note.id, note.timestampSec);
     };
 
     /** A general note has no timestamp to seek: its first cell reads the note instead. */
     const handleGeneralLabelClick = (e: React.MouseEvent<HTMLElement>) => {
         e.stopPropagation();
-        if (!isEditing && !isExpanded && !canExpand) return;
+        if (isEditing) return;
         onToggleExpand(e, note.id, note.timestampSec);
     };
 
     const handleTimestampDoubleClick = (e: React.MouseEvent) => {
         e.stopPropagation();
         if (readOnly) return;
+        // Editing a timestamp is still working on a row: say which row it is,
+        // or the highlight can sit on a different note than the one changing.
+        onSelect(note.id, note.timestampSec);
         const formattedValue = formatNoteTimestamp(note.timestampSec);
         onStartTimestampEdit(note.id, formattedValue);
-    };
-
-    const handleBodyDoubleClick = () => {
-        if (readOnly) return;
-        onStartEdit(note.id, note.bodyMarkdown);
     };
 
     const confirmDeleteNote = () => {
@@ -454,7 +370,10 @@ export const NoteListItem: React.FC<NoteListItemProps> = React.memo(({
     // ---- Editing: its own block, the buttons on the timestamp's line ----
     if (isEditing && !readOnly) {
         return (
-            <div className={classNames(cardClass, 'is-editing')} onContextMenu={handleContextMenu}>
+            <div
+                className={classNames(cardClass, 'is-editing')}
+                onContextMenu={handleContextMenu}
+            >
                 <div className="youtnote-plugin__note-edit-head">
                     {timestampNode}
                     {/* The way out must not scroll away with the text, and it
@@ -502,7 +421,10 @@ export const NoteListItem: React.FC<NoteListItemProps> = React.memo(({
     // The card itself decides how the two are placed (grid in the timeline list,
     // flex in the compact one); this markup only says what the parts are.
     return (
-        <div className={classNames(cardClass, 'is-reading')} onContextMenu={handleContextMenu}>
+        <div
+            className={classNames(cardClass, 'is-reading')}
+            onContextMenu={handleContextMenu}
+        >
             <div className="youtnote-plugin__note-header">
                 {timestampNode}
             </div>
@@ -511,9 +433,7 @@ export const NoteListItem: React.FC<NoteListItemProps> = React.memo(({
                     app={app}
                     body={note.bodyMarkdown}
                     sourcePath=""
-                    onDoubleClick={readOnly ? () => {} : handleBodyDoubleClick}
                     readOnly={readOnly}
-                    onOverflowChange={handleBodyOverflowChange}
                 />
             </NoteBodyZone>
         </div>

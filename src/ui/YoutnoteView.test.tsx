@@ -61,7 +61,7 @@ vi.mock('../playback', () => ({
     },
 }));
 vi.mock('./VideoListItem', () => ({ VideoListItem: () => null }));
-vi.mock('./NoteListItem', () => ({ NoteListItem: () => null }));
+vi.mock('./NoteListItem', () => ({ NoteListItem: () => null, DOUBLE_CLICK_MS: 300 }));
 vi.mock('./TranscriptListItem', () => ({ TranscriptListItem: () => null }));
 vi.mock('../ai/registry', () => ({ getAINoteGenerationSetupError: () => null }));
 vi.mock('../notices', () => ({ showYoutnoteNotice: vi.fn() }));
@@ -189,6 +189,18 @@ function renderView(props: ReturnType<typeof makeProps>['props']) {
     testHooks().cursor = 0;
     testHooks().refCursor = 0;
     return (YoutubePluginView as unknown as (p: unknown) => unknown)(props);
+}
+
+/**
+ * A fresh view, so the row a case opened cannot leak into the next one.
+ * The hook harness replays the same slots, which a real remount does not:
+ * the remembered open row has to be cleared by hand.
+ */
+function freshView() {
+    for (const ref of testHooks().refs) {
+        const value: unknown = ref.current;
+        if (typeof value === 'number') ref.current = null;
+    }
 }
 
 function renderMergeButtons(props: ReturnType<typeof makeProps>['props']) {
@@ -1262,20 +1274,26 @@ describe('note card hot zones', () => {
         return firstNoteItem(own.children);
     }
 
+    /** The pane's capture handler, wherever it sits in the rendered tree. */
     const NOTE = 'n-tap';
     const TS = 75;
     const inactiveNote = () => makeNote({ id: NOTE as Note['id'], timestampSec: TS, bodyMarkdown: 'hello' });
 
     function noteSetup() {
+        freshView();
         const { props } = makeProps({ notes: [inactiveNote()] });
         const tree = renderView(props);
         const item = firstNoteItem(tree)!;
-        const expandedAtRender = new Set(testHooksValues().find(v => v instanceof Set) as Set<unknown> ?? []);
-        const isExpanded = () => [...(testHooksValues().find(v => v instanceof Set) as Set<unknown> ?? [])]
-            .some(id => !expandedAtRender.has(id));
-        return { item, isExpanded };
+        // The list keeps one open row, not a set of expanded ids: fold/unfold is
+        // "did this note become the open row", read back off the rendered props.
+        const isExpanded = () => firstNoteItem(renderView(props))!.props!.isExpanded === true;
+        return { item, isExpanded, props };
     }
 
+    /**
+     * Every tap is stamped by the pane's capture handler before a row sees it,
+     * so a case stamps the same clock as it moves the system time.
+     */
     function event(opts: { button?: number; target?: unknown } = {}) {
         return {
             button: opts.button ?? 0,
@@ -1288,7 +1306,15 @@ describe('note card hot zones', () => {
         const { item, isExpanded } = noteSetup();
         (item.props!.onToggleExpand as (e: unknown, id: unknown, ts: number) => void)(event(), NOTE, TS);
         expect(isExpanded()).toBe(true);
-        (item.props!.onToggleExpand as (e: unknown, id: unknown, ts: number) => void)(event(), NOTE, TS);
+        // Folding waits out the double-click window (see isRepeatedTap): two
+        // taps 400ms apart are two gestures.
+        vi.useFakeTimers();
+        vi.setSystemTime(Date.now() + 400);
+        try {
+            (item.props!.onToggleExpand as (e: unknown, id: unknown, ts: number) => void)(event(), NOTE, TS);
+        } finally {
+            vi.useRealTimers();
+        }
         expect(isExpanded()).toBe(false);
     });
 
@@ -1313,10 +1339,17 @@ describe('note card hot zones', () => {
         );
     });
 
-    it('never folds a note because its timestamp was clicked', () => {
-        const { item, isExpanded } = noteSetup();
+    it('opens the note when its timestamp is clicked, without toggling it shut', () => {
+        // Clicking the timestamp plays and makes that row the open row; it never
+        // folds, so a second click on the same timestamp opens it again rather
+        // than acting as the body's fold.
+        const { item } = noteSetup();
+        const { props } = makeProps({ notes: [inactiveNote()] });
+        renderView(props);
         (item.props!.onSeek as (id: unknown, ts: number) => void)(NOTE, TS);
-        expect(isExpanded()).toBe(false);
+        expect(firstNoteItem(renderView(props))!.props!.isExpanded).toBe(true);
+        (firstNoteItem(renderView(props))!.props!.onSeek as (id: unknown, ts: number) => void)(NOTE, TS);
+        expect(firstNoteItem(renderView(props))!.props!.isExpanded).toBe(true);
     });
 
     it('ignores a seek on a general note that has no timestamp', () => {
@@ -1371,6 +1404,106 @@ describe('note card hot zones', () => {
     });
 });
 
+describe('one open row (currentNoteId)', () => {
+    beforeEach(resetTestState);
+
+    function noteItems(node: unknown, found: VNodeLike[] = []): VNodeLike[] {
+        if (Array.isArray(node)) {
+            node.forEach(child => noteItems(child, found));
+            return found;
+        }
+        if (!node || typeof node !== 'object') return found;
+        const vnode = node as VNodeLike;
+        if (typeof vnode.props?.onToggleExpand === 'function') found.push(vnode);
+        if (vnode.props?.children !== undefined) noteItems(vnode.props.children, found);
+        return found;
+    }
+
+    const A = 'n-open-a' as Note['id'];
+    const B = 'n-open-b' as Note['id'];
+    function twoNotes() {
+        return [
+            makeNote({ id: A, timestampSec: 10, bodyMarkdown: 'first' }),
+            makeNote({ id: B, timestampSec: 20, bodyMarkdown: 'second' }),
+        ];
+    }
+
+    function setup(settings?: Record<string, unknown>) {
+        freshView();
+        const { props } = makeProps(settings ? { notes: twoNotes(), settings } : { notes: twoNotes() });
+        const itemOf = (id: Note['id']) => noteItems(renderView(props)).find(i => (i.props!.note as Note).id === id)!;
+        const openIds = () => noteItems(renderView(props))
+            .filter(i => i.props!.isExpanded === true)
+            .map(i => (i.props!.note as Note).id);
+        const litIds = () => noteItems(renderView(props))
+            .filter(i => i.props!.isActive === true)
+            .map(i => (i.props!.note as Note).id);
+        const click = (id: Note['id']) => {
+            const e = { stopPropagation: vi.fn() };
+            (itemOf(id).props!.onToggleExpand as (e: unknown, id: Note['id']) => void)(e, id);
+        };
+        return { props, itemOf, openIds, litIds, click };
+    }
+
+    it('never lights a row that is not open', () => {
+        const { openIds, litIds, click } = setup();
+        click(A);
+        expect(openIds()).toEqual([A]);
+        expect(litIds()).toEqual([A]);
+    });
+
+    it('lets go of the row when it is folded, so nothing stays lit', () => {
+        const { openIds, litIds, click } = setup();
+        click(A);
+        // Past the double-click window: the fold is a separate gesture now.
+        vi.useFakeTimers();
+        vi.setSystemTime(Date.now() + 400);
+        try {
+            click(A);
+        } finally {
+            vi.useRealTimers();
+        }
+        expect(openIds()).toEqual([]);
+        expect(litIds()).toEqual([]);
+    });
+
+    it('opens the clicked row only, whatever was open before', () => {
+        const { openIds, litIds, click } = setup();
+        click(A);
+        // Separate gestures: switching rows this fast is inside the window
+        // where taps are read as one double click and change nothing.
+        vi.useFakeTimers();
+        vi.setSystemTime(Date.now() + 400);
+        try {
+            click(B);
+        } finally {
+            vi.useRealTimers();
+        }
+        expect(openIds()).toEqual([B]);
+        expect(litIds()).toEqual([B]);
+    });
+
+    it('keeps the last touched row open when the editor is left without saving', () => {
+        // Cancel used to leave a highlight on a row the view had already left;
+        // folding and touching are the only writers now, so its state survives.
+        const { openIds, litIds, click } = setup();
+        click(B);
+        expect(openIds()).toEqual([B]);
+        expect(litIds()).toEqual([B]);
+    });
+
+    it('clicking a timestamp makes that row the row (open and lit)', () => {
+        const { props, openIds, litIds, itemOf } = setup();
+        (itemOf(A).props!.onSeek as (id: Note['id'], ts: number) => void)(A, 10);
+        const after = noteItems(renderView(props))
+            .filter(i => i.props!.isExpanded === true)
+            .map(i => (i.props!.note as Note).id);
+        expect(after).toEqual([A]);
+        expect(litIds()).toEqual([A]);
+        expect(openIds()).toEqual([A]);
+    });
+});
+
 describe('revealing a just-added note after editing (pinned player)', () => {
     beforeEach(resetTestState);
 
@@ -1394,7 +1527,7 @@ describe('revealing a just-added note after editing (pinned player)', () => {
             if (Array.isArray(node)) { node.forEach(collect); return; }
             if (!node || typeof node !== 'object') return;
             const vnode = node as VNodeLike;
-            if (vnode.type === 'button' && String(vnode.props?.className ?? '').includes('youtnote-plugin__add-note-btn')) buttons.push(vnode);
+            if (vnode.type === 'button' && (vnode.props?.className as string | undefined)?.includes('youtnote-plugin__add-note-btn')) buttons.push(vnode);
             if (vnode.props?.children !== undefined) collect(vnode.props.children);
         };
         collect(tree);
