@@ -1849,15 +1849,20 @@ to avoid conflicts with other plugins */
     min-width: 0;
 }
 
-/* The reading area: the only place a tap folds the note, and the box the
-   editor centres on when the keyboard opens. It is a normal-flow block so the
-   card grid keeps its single row (see the row-gap caveat in MEMORY). */
+/* The reading area: the only place a tap makes the note the current row, and
+   the box the editor centres on when the keyboard opens. It is a normal-flow
+   block so the card grid keeps its single row (see the row-gap caveat in
+   MEMORY). */
 .youtnote-plugin__note-body-zone {
     /* No explicit placement: the card grid flows it into the text column and the
        body keeps the rail's indent for free. Hand-written grid coordinates are
        what broke the normal list (body fell to row 2) and the compact one (a
        flex row ignores them entirely). */
-    align-self: start;
+    /* Stretched over the whole row height: a note with no text still renders
+       its body box (the markdown body keeps a min-height), so starting at the
+       top left a band as tall as the row that only covers the text, and the
+       empty part of the row answered no tap at all. */
+    align-self: stretch;
     position: relative;
     min-width: 0;
     min-height: 0;
@@ -2400,7 +2405,84 @@ button.youtnote-plugin__add-btn {
     cursor: var(--cursor-link);
 }
 
-/* Alert Modal */
+/* ---------------------------------------------------------------------------
+   Card layout (Note style → Cards)
+   A third list style, written entirely under `.is-card` so the timeline and
+   compact rules above stay untouched: this one owns its own surface, frame,
+   spacing and stacking. Structure does not change — the timestamp, the body,
+   the editor and a general note are the same DOM here; only where they sit
+   and what they sit on differs.
+   --------------------------------------------------------------------------- */
+.youtnote-plugin__notes-list.is-card {
+    gap: var(--size-4-2);
+    padding: var(--size-4-2) var(--size-4-2) var(--size-4-4);
+}
+
+/* A card is a box, not a row: its own fill, frame and padding, and the
+   timestamp stacked above the text. */
+.youtnote-plugin__notes-list.is-card .youtnote-plugin__note-card {
+    display: flex;
+    flex-direction: column;
+    row-gap: 0;
+    column-gap: 0;
+    padding: var(--size-4-3);
+    border: var(--border-width) solid var(--background-modifier-border);
+    border-radius: var(--radius-m);
+    background-color: var(--background-secondary);
+    transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+
+/* Ink and surface change together, as in every other style. */
+.youtnote-plugin__notes-list.is-card .youtnote-plugin__note-card:hover,
+.youtnote-plugin__notes-list.is-card .youtnote-plugin__note-card.expanded,
+.youtnote-plugin__notes-list.is-card .youtnote-plugin__note-card.expanded:hover,
+.youtnote-plugin__notes-list.is-card .youtnote-plugin__note-card.youtnote-plugin__active-note,
+.youtnote-plugin__notes-list.is-card .youtnote-plugin__note-card.youtnote-plugin__active-note:hover {
+    background-color: var(--background-modifier-hover);
+}
+
+/* The note the video is playing: the frame says it. The 2px bar the row styles
+   draw on the left edge has no meaning on a box, and inside a 1px border it
+   would read as a second, misaligned edge. */
+.youtnote-plugin__notes-list.is-card .youtnote-plugin__note-card.youtnote-plugin__playing-note::before {
+    content: none;
+}
+
+.youtnote-plugin__notes-list.is-card .youtnote-plugin__note-card.youtnote-plugin__playing-note,
+.youtnote-plugin__notes-list.is-card .youtnote-plugin__note-card.youtnote-plugin__playing-note:hover,
+.youtnote-plugin__notes-list.is-card .youtnote-plugin__note-card.youtnote-plugin__playing-note.expanded {
+    border-color: var(--interactive-accent);
+}
+
+/* Head line: the timestamp, and the two buttons while editing. Nothing else
+   shares this line, so the card's own padding is the whole inset. */
+.youtnote-plugin__notes-list.is-card .youtnote-plugin__note-header {
+    display: flex;
+    align-items: center;
+    width: 100%;
+    min-width: 0;
+    margin-bottom: var(--size-4-2);
+}
+
+/* The timestamp returns to its plain form: a pill inside a card reads as a
+   framed button inside a framed box. The play triangle stays, because a touch
+   screen has no hover to explain that the number is a button. */
+.youtnote-plugin__notes-list.is-card .youtnote-plugin__timestamp.youtnote-plugin__timestamp--playable {
+    min-height: 0;
+    margin-top: 0;
+    padding: 0;
+    border: none;
+    border-radius: 0;
+    background-color: transparent;
+    gap: 6px;
+}
+
+.youtnote-plugin__notes-list.is-card .youtnote-plugin__timestamp.youtnote-plugin__timestamp--playable:hover,
+.youtnote-plugin__notes-list.is-card .youtnote-plugin__timestamp.youtnote-plugin__timestamp--playable:active,
+.youtnote-plugin__notes-list.is-card .youtnote-plugin__timestamp.youtnote-plugin__timestamp--playable:focus-visible {
+    background-color: transparent;
+    border-color: transparent;
+}
 .youtnote-plugin__base-modal-buttons .youtnote-plugin__modal-button--primary {
     background-color: var(--interactive-accent);
     color: var(--text-on-accent);
