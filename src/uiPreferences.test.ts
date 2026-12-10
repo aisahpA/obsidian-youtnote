@@ -1,7 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
 	DEFAULT_UI_PREFERENCES,
+	NOTE_STYLES,
 	cycleNoteDensity,
+	cycleNoteStyle,
 	mergeUiPreferences,
 	loadUiPreferences,
 	saveUiPreferences,
@@ -19,6 +21,12 @@ describe('mergeUiPreferences', () => {
 		expect(mergeUiPreferences({ density: 'full' }).density).toBe('full');
 	});
 
+	it('accepts each of the three list styles', () => {
+		expect(mergeUiPreferences({ style: 'timeline' }).style).toBe('timeline');
+		expect(mergeUiPreferences({ style: 'card' }).style).toBe('card');
+		expect(mergeUiPreferences({ style: 'compact' }).style).toBe('compact');
+	});
+
 	it('retires the one-line density instead of keeping an unknown value', () => {
 		// A build before the simplification wrote this; it must not reach the list.
 		expect(mergeUiPreferences({ density: 'one-line' }).density).toBe('two-line');
@@ -30,6 +38,20 @@ describe('cycleNoteDensity', () => {
 	it('flips between the two densities', () => {
 		expect(cycleNoteDensity('two-line')).toBe('full');
 		expect(cycleNoteDensity('full')).toBe('two-line');
+	});
+});
+
+describe('cycleNoteStyle', () => {
+	it('walks rows, cards, one-liners and back', () => {
+		expect(cycleNoteStyle('timeline')).toBe('card');
+		expect(cycleNoteStyle('card')).toBe('compact');
+		expect(cycleNoteStyle('compact')).toBe('timeline');
+	});
+
+	it('never lands on the style it started from, from any value', () => {
+		for (const style of NOTE_STYLES) {
+			expect(cycleNoteStyle(style)).not.toBe(style);
+		}
 	});
 });
 

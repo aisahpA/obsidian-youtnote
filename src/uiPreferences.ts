@@ -18,11 +18,17 @@
 export type NoteDensity = 'two-line' | 'full';
 
 /**
- * How the notes list looks. It exists so the card layout can be added back as
- * a third value later; it has no control of its own until then, because a
- * single-item switch is not worth a button.
+ * How the notes list looks.
+ *
+ * `timeline` is a row per note with the timestamp on a rail; `compact` is the
+ * same row squeezed to one line; `card` is a box per note with its own frame
+ * and the timestamp above the text. Three values, one control: they are three
+ * degrees of the same reading surface, not three unrelated switches.
  */
-export type NoteStyle = 'timeline' | 'compact';
+export type NoteStyle = 'timeline' | 'card' | 'compact';
+
+/** The order the style button walks: rows → boxes → one-liners → rows. */
+export const NOTE_STYLES: readonly NoteStyle[] = ['timeline', 'card', 'compact'];
 
 export interface UiPreferences {
 	density: NoteDensity;
@@ -49,7 +55,7 @@ export function mergeUiPreferences(raw: unknown): UiPreferences {
 		density: density === 'two-line' || density === 'full'
 			? density
 			: DEFAULT_UI_PREFERENCES.density,
-		style: style === 'compact' || style === 'timeline'
+		style: style === 'compact' || style === 'timeline' || style === 'card'
 			? style
 			: DEFAULT_UI_PREFERENCES.style,
 	};
@@ -91,6 +97,28 @@ export function saveUiPreferences(preferences: UiPreferences): void {
 export function cycleNoteDensity(current: NoteDensity): NoteDensity {
 	return current === 'two-line' ? 'full' : 'two-line';
 }
+
+/**
+ * One tap walks the three styles in a fixed order. It never lands on the same
+ * value twice: whichever style the list is in, the next one follows it.
+ */
+export function cycleNoteStyle(current: NoteStyle): NoteStyle {
+	const index = NOTE_STYLES.indexOf(current);
+	return NOTE_STYLES[(index + 1) % NOTE_STYLES.length] ?? NOTE_STYLES[0];
+}
+
+/** Icons come from lucide through Obsidian's setIcon; names must exist there. */
+export const STYLE_ICONS: Record<NoteStyle, string> = {
+	timeline: 'layout-list',
+	card: 'layout-grid',
+	compact: 'align-left',
+};
+
+export const STYLE_LABELS: Record<NoteStyle, string> = {
+	timeline: 'Rows',
+	card: 'Cards',
+	compact: 'Compact',
+};
 
 /** Icons come from lucide through Obsidian's setIcon; names must exist there. */
 export const DENSITY_ICONS: Record<NoteDensity, string> = {

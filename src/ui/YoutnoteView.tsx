@@ -6,7 +6,7 @@ import { YouTubeIframeAdapter } from '../PlayerAdapter';
 import { PlaybackPositionMemory, seekToSelection } from '../playback';
 import { VideoId, NoteId, Video, Note, TranscriptEntry } from '../types';
 import type { VideoSelectionRequest } from '../types';
-import { DENSITY_ICONS, DENSITY_LABELS, cycleNoteDensity, loadUiPreferences, saveUiPreferences } from '../uiPreferences';
+import { DENSITY_ICONS, DENSITY_LABELS, STYLE_ICONS, STYLE_LABELS, cycleNoteDensity, cycleNoteStyle, loadUiPreferences, saveUiPreferences } from '../uiPreferences';
 import type { UiPreferences } from '../uiPreferences';
 import { VideoListItem } from './VideoListItem';
 import { NoteListItem } from './NoteListItem';
@@ -1678,6 +1678,23 @@ export const YoutubePluginView: React.FC<YoutubePluginViewProps> = ({
                                 }}
                                 aria-label={`Density: ${DENSITY_LABELS[uiPreferences.density]}`}
                             />
+                            {/* Layout sits beside density because it is the other
+                                half of the same question: how much room a note
+                                gets and how many of them fit on screen. */}
+                            <button
+                                ref={(el) => {
+                                    if (el) {
+                                        el.empty();
+                                        setIcon(el, STYLE_ICONS[uiPreferences.style]);
+                                    }
+                                }}
+                                className="youtnote-plugin__note-tool-btn youtnote-plugin__note-layout-btn"
+                                onClick={() => {
+                                    const style = cycleNoteStyle(uiPreferences.style);
+                                    onChangeUiPreferences({ ...uiPreferences, style });
+                                }}
+                                aria-label={`Layout: ${STYLE_LABELS[uiPreferences.style]}`}
+                            />
                             {/* Adding a note used to sit at the end of the list,
                                 inside the scrolling box: it was only reachable
                                 after scrolling past every note. This row sticks
@@ -2078,6 +2095,8 @@ export const YoutubePluginView: React.FC<YoutubePluginViewProps> = ({
                     className={classNames('youtnote-plugin__notes-list', {
                         // The timestamp spine only makes sense when timestamped notes are listed
                         'has-timeline': filteredVideoNotes.some(note => note.isGeneral !== true && note.timestampSec !== -1),
+                        // Card layout: one framed box per note, see uiPreferences.ts
+                        'is-card': uiPreferences.style === 'card',
                         // Compact layout: one line per note, see --youtnote-note-layout
                         'is-compact': uiPreferences.style === 'compact',
                         [`is-density-${uiPreferences.density}`]: true,
