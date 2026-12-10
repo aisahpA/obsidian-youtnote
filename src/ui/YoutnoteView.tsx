@@ -6,7 +6,7 @@ import { YouTubeIframeAdapter } from '../PlayerAdapter';
 import { PlaybackPositionMemory, seekToSelection } from '../playback';
 import { VideoId, NoteId, Video, Note, TranscriptEntry } from '../types';
 import type { VideoSelectionRequest } from '../types';
-import { DENSITY_ICONS, DENSITY_LABELS, STYLE_ICONS, STYLE_LABELS, cycleNoteDensity, cycleNoteStyle, loadUiPreferences, saveUiPreferences } from '../uiPreferences';
+import { DENSITY_ICONS, DENSITY_LABELS, FULLSCREEN_ICONS, STYLE_ICONS, STYLE_LABELS, cycleNoteDensity, cycleNoteStyle, loadMobileFullscreen, loadUiPreferences, saveMobileFullscreen, saveUiPreferences } from '../uiPreferences';
 import type { UiPreferences } from '../uiPreferences';
 import { VideoListItem } from './VideoListItem';
 import { NoteListItem } from './NoteListItem';
@@ -91,6 +91,26 @@ function getStickyStripBottom(scope: HTMLElement): number | null {
 
 /** Breathing room between the pinned player and the row revealed under it. */
 export const NOTE_REVEAL_GAP = 8;
+
+/**
+ * Marks the view's leaf as full screen, so the CSS can hide the title row beside
+ * the content and drop the spacing that row leaves behind. The row is a sibling
+ * of our content, not a descendant, so it has to be found from our container.
+ * The cleanup restores both the leaf and the body.
+ */
+export function applyMobileFullscreenChrome(
+    container: Pick<HTMLElement, 'closest' | 'ownerDocument'> | null,
+    documentFallback: Document | undefined,
+): () => void {
+    const body = (container?.ownerDocument ?? documentFallback)?.body;
+    body?.classList.add('youtnote-mobile-fullscreen');
+    const leafContent = container?.closest('.workspace-leaf-content') ?? null;
+    leafContent?.classList.add('youtnote-plugin__mobile-fullscreen');
+    return () => {
+        body?.classList.remove('youtnote-mobile-fullscreen');
+        leafContent?.classList.remove('youtnote-plugin__mobile-fullscreen');
+    };
+}
 
 /**
  * The fold rule, as one line: a tap that follows another within the
@@ -420,6 +440,32 @@ export const YoutubePluginView: React.FC<YoutubePluginViewProps> = ({
     const isMobile = Platform.isMobile;
     const isStickyEnabled = isMobile && settings.pinOnPhone;
     const isSearchMode = isMobile && isStickyEnabled && isMobileSearchActive;
+
+    /**
+     * Our own full screen for the pinned layout. Obsidian's auto full screen
+     * cannot hold this: its nav bar slides back in on the first scroll and its
+     * title row sits over the video. Tied to the pinned layout because that is
+     * what the mode is for — a video at the top and nothing else.
+     */
+    const [isMobileFullscreen, setIsMobileFullscreen] = useState<boolean>(() => loadMobileFullscreen());
+    const showFullscreenToggle = isMobile && isStickyEnabled;
+    const isFullscreenActive = showFullscreenToggle && isMobileFullscreen;
+
+    // Pinned without full screen, or leaving full screen by any route (the
+    // toggle, the setting turning off, the view unmounting): give the chrome
+    // back, or it would stay hidden with no button left to bring it back.
+    useEffect(() => {
+        if (!isFullscreenActive) return;
+        // The view's own document: on Obsidian mobile the chrome lives in the
+        // main window, and this is the element the CSS class has to land on.
+        return applyMobileFullscreenChrome(containerRef.current, typeof document === 'undefined' ? undefined : document);
+    }, [isFullscreenActive]);
+
+    const toggleMobileFullscreen = useCallback(() => {
+        const next = !isMobileFullscreen;
+        setIsMobileFullscreen(next);
+        saveMobileFullscreen(next);
+    }, [isMobileFullscreen]);
     
     // Video embedding blocked message
     const EMBEDDING_BLOCKED_TITLE = 'Video cannot be played in Obsidian'
@@ -1742,6 +1788,25 @@ export const YoutubePluginView: React.FC<YoutubePluginViewProps> = ({
                                     aria-label="Exit search"
                                 />
                             )}
+                            {/* Last on the row, and the only exit from the mode:
+                                entering hides the title row and the nav bar, so
+                                this button is what brings them back. */}
+                            {showFullscreenToggle && (
+                                <button
+                                    ref={(el) => {
+                                        if (el) {
+                                            el.empty();
+                                            setIcon(el, isMobileFullscreen ? FULLSCREEN_ICONS.exit : FULLSCREEN_ICONS.enter);
+                                        }
+                                    }}
+                                    className={classNames('youtnote-plugin__note-tool-btn youtnote-plugin__fullscreen-btn', {
+                                        'is-active': isMobileFullscreen,
+                                    })}
+                                    onClick={toggleMobileFullscreen}
+                                    aria-label={isMobileFullscreen ? 'Exit full screen' : 'Enter full screen'}
+                                    aria-pressed={isMobileFullscreen}
+                                />
+                            )}
                         </div>
     ) : null;
 
@@ -1813,6 +1878,9 @@ export const YoutubePluginView: React.FC<YoutubePluginViewProps> = ({
                     // While a note is being edited the player shrinks to a strip
                     // instead of being replaced by a second (reloading) copy.
                     'youtnote-plugin__focus-editing': isFocusEditing,
+                    // Full screen: the card keeps the view's top free (see the
+                    // safe-area rules) instead of pinning to the very edge.
+                    'youtnote-plugin__mobile-fullscreen': isFullscreenActive,
                 })}
             >
             {/* On mobile, player is hoisted out of video-pane as a stable direct flex child

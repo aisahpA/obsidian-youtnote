@@ -116,6 +116,38 @@ export function cycleNoteDensity(current: NoteDensity): NoteDensity {
 }
 
 /**
+ * Whether a phone hides Obsidian's own chrome while the video is pinned.
+ *
+ * A full-screen mode of our own rather than a follow-the-app one: the video
+ * strip, the search row and a way out are all this plugin draws, so the mode
+ * can be one tap in the tool row instead of Obsidian's auto full screen (whose
+ * nav bar comes back the moment the page scrolls). Per device, like the list
+ * look: a tablet and a phone want different answers.
+ */
+const MOBILE_FULLSCREEN_KEY = 'youtnote-plugin__mobile-fullscreen';
+
+export function loadMobileFullscreen(): boolean {
+	const store = storage();
+	if (!store) return false;
+	try {
+		return store.getItem(MOBILE_FULLSCREEN_KEY) === 'true';
+	} catch {
+		return false;
+	}
+}
+
+export function saveMobileFullscreen(fullscreen: boolean): void {
+	const store = storage();
+	if (!store) return;
+	try {
+		store.setItem(MOBILE_FULLSCREEN_KEY, fullscreen ? 'true' : 'false');
+	} catch {
+		// Same as above: the tap is honoured for this session even when it cannot
+		// be remembered.
+	}
+}
+
+/**
  * One tap walks the two layouts in a fixed order. It never lands on the same
  * value twice: whichever layout the list is in, the next one follows it.
  */
@@ -145,3 +177,11 @@ export const DENSITY_LABELS: Record<NoteDensity, string> = {
 	'two-line': 'Two lines',
 	'full': 'Full text',
 };
+/**
+ * The icon for the full-screen switch. Lucide has no separate exit glyph, so
+ * the same four-corners-on/off pair says which state a tap leads to.
+ */
+export const FULLSCREEN_ICONS = {
+	enter: 'maximize',
+	exit: 'minimize',
+} as const;

@@ -4,6 +4,31 @@ import type { Note, Video } from '../types';
 import { calculateTotalWords, calculateTotalCharacters } from '../utils';
 import { seekToSelection } from '../playback';
 
+/**
+ * The harness has no localStorage (uiPreferences falls back to "remember
+ * nothing" there). A tiny in-memory one, wired up before the first import of
+ * the module under test, lets the per-device preferences be exercised.
+ */
+const memoryStorage = (() => {
+    const map = new Map<string, string>();
+    return {
+        getItem: (k: string) => (map.has(k) ? map.get(k)! : null),
+        setItem: (k: string, v: string) => { map.set(k, String(v)); },
+        removeItem: (k: string) => { map.delete(k); },
+        clear: () => map.clear(),
+        get length() { return map.size; },
+        key: (i: number) => Array.from(map.keys())[i] ?? null,
+    };
+})();
+// Node environment here: no window, so the shim goes on the global the module
+// reads. Not vi.stubGlobal: vitest unstubs those between files, which would
+// hand back the undefined global for every later case in this file.
+// eslint-comments cannot disable the rule, and `window` does not exist in this
+// Node environment, so the shim is reached through the documented global the
+// module itself reads rather than through a bare identifier.
+const nodeScope = globalThis as unknown as { localStorage?: Storage };
+if (!nodeScope.localStorage) nodeScope.localStorage = memoryStorage;
+
 vi.mock('react', async (importOriginal) => {
     const actual = await importOriginal<typeof import('react')>();
     const hooks = { values: [] as unknown[], cursor: 0, refs: [] as { current: unknown }[], refCursor: 0 };
@@ -36,6 +61,7 @@ vi.mock('obsidian', () => ({
     requestUrl: vi.fn(),
     setIcon: vi.fn(),
     Platform: { isMobile: false, isPhone: false, isTablet: false, isDesktop: true },
+    activeDocument: { body: { classList: { add: vi.fn(), remove: vi.fn() } } },
 }));
 
 vi.mock('sortablejs', () => ({
@@ -87,7 +113,7 @@ vi.mock('./MessageBoxes', () => ({
     showAISetupModal: vi.fn(),
 }));
 
-const { YoutubePluginView, NOTE_REVEAL_GAP } = await import('./YoutnoteView');
+const { YoutubePluginView, NOTE_REVEAL_GAP, applyMobileFullscreenChrome } = await import('./YoutnoteView');
 const { TranscriptListItem: TranscriptListItemMock } = await import('./TranscriptListItem');
 const { __youtnoteTestHooks } = await import('react') as unknown as { __youtnoteTestHooks: TestHooks };
 
@@ -245,6 +271,7 @@ function resetTestState() {
     hooks.refs.length = 0;
     hooks.refCursor = 0;
     Platform.isMobile = false;
+    memoryStorage.removeItem('youtnote-plugin__mobile-fullscreen');
 }
 
 describe('merge duplicate notes button visibility', () => {
@@ -1726,5 +1753,128 @@ describe('revealing a just-added note after editing (pinned player)', () => {
         const container = attachContainer(renderView(props));
         flushFrames();
         expect(container.scrollTop).toBe(50);
+    });
+});
+
+describe('phone full screen toggle', () => {
+    beforeEach(resetTestState);
+
+    const TOOL_ROW_CLASS = 'youtnote-plugin__note-tool-row';
+    const FULLSCREEN_BTN = 'youtnote-plugin__fullscreen-btn';
+    const CONTAINER = 'youtnote-plugin__plugin-container';
+    const FULLSCREEN_CONTAINER = 'youtnote-plugin__mobile-fullscreen';
+    const KEY = 'youtnote-plugin__mobile-fullscreen';
+
+    function fullscreenButton(tree: unknown): VNodeLike | undefined {
+        return collectByClass(tree, FULLSCREEN_BTN)[0];
+    }
+
+    function containerClass(tree: unknown): string {
+        const [el] = collectByClass(tree, CONTAINER);
+        return (el?.props?.className as string | undefined) ?? '';
+    }
+
+    function tap(tree: unknown): void {
+        const btn = fullscreenButton(tree);
+        const onClick = btn?.props?.onClick as (() => void) | undefined;
+        expect(onClick).toBeTypeOf('function');
+        onClick?.();
+    }
+
+    function attrs(tree: unknown): Record<string, unknown> {
+        return fullscreenButton(tree)?.props ?? {};
+    }
+
+    it('is offered only on a phone with the video pinned', () => {
+        const { props } = makeProps({ settings: { pinOnPhone: true } });
+        expect(fullscreenButton(renderView(props))).toBeUndefined();
+
+        Platform.isMobile = true;
+        const pinned = makeProps({ settings: { pinOnPhone: true } });
+        expect(fullscreenButton(renderView(pinned.props))).toBeDefined();
+
+        resetTestState();
+        Platform.isMobile = true;
+        const unpinned = makeProps({ settings: { pinOnPhone: false } });
+        expect(fullscreenButton(renderView(unpinned.props))).toBeUndefined();
+    });
+
+    it('sits at the end of the pinned tool row', () => {
+        Platform.isMobile = true;
+        const { props } = makeProps({ settings: { pinOnPhone: true } });
+        const tree = renderView(props);
+        const [row] = collectByClass(tree, TOOL_ROW_CLASS);
+        const children = (row?.props?.children ?? []) as unknown[];
+        const flat = children.filter(c => c && typeof c === 'object' && (c as VNodeLike).props?.className);
+        expect(flat[flat.length - 1]).toBe(fullscreenButton(tree));
+    });
+
+    it('enters the mode, lights up and marks the container', () => {
+        Platform.isMobile = true;
+        const { props } = makeProps({ settings: { pinOnPhone: true } });
+        const tree = renderView(props);
+        expect(containerClass(tree)).not.toContain(FULLSCREEN_CONTAINER);
+
+        tap(tree);
+
+        const after = renderView(props);
+        expect(attrs(after).className).toContain('is-active');
+        expect(attrs(after)['aria-pressed']).toBe(true);
+        expect(containerClass(after)).toContain(FULLSCREEN_CONTAINER);
+        // The remembered state is the per-device one, not the vault settings.
+        expect(memoryStorage.getItem(KEY)).toBe('true');
+    });
+
+    it('is the only way back out', () => {
+        Platform.isMobile = true;
+        const { props } = makeProps({ settings: { pinOnPhone: true } });
+        tap(renderView(props));
+
+        const tree = renderView(props);
+        expect(attrs(tree)['aria-label']).toBe('Exit full screen');
+        tap(tree);
+
+        const after = renderView(props);
+        expect(containerClass(after)).not.toContain(FULLSCREEN_CONTAINER);
+        expect(attrs(after)['aria-label']).toBe('Enter full screen');
+        expect(memoryStorage.getItem(KEY)).toBe('false');
+    });
+
+    it('opens full screen on a phone that chose it before', () => {
+        Platform.isMobile = true;
+        memoryStorage.setItem(KEY, 'true');
+        const { props } = makeProps({ settings: { pinOnPhone: true } });
+        expect(containerClass(renderView(props))).toContain(FULLSCREEN_CONTAINER);
+    });
+
+    // The title row is a sibling of the container, so the class the CSS keys
+    // off has to land on the leaf content element that owns both.
+    it('marks the leaf content so the title row can be hidden, and unmarks it on cleanup', () => {
+        const classList = { add: vi.fn(), remove: vi.fn() };
+        const leafContent = { classList };
+        const bodyClassList = { add: vi.fn(), remove: vi.fn() };
+        const container = {
+            closest: vi.fn((selector: string) => (selector === '.workspace-leaf-content' ? leafContent : null)),
+            ownerDocument: { body: { classList: bodyClassList } },
+        };
+
+        const cleanup = applyMobileFullscreenChrome(container as unknown as HTMLElement, undefined);
+
+        expect(container.closest).toHaveBeenCalledWith('.workspace-leaf-content');
+        expect(classList.add).toHaveBeenCalledWith(FULLSCREEN_CONTAINER);
+        expect(bodyClassList.add).toHaveBeenCalledWith('youtnote-mobile-fullscreen');
+
+        cleanup();
+
+        expect(classList.remove).toHaveBeenCalledWith(FULLSCREEN_CONTAINER);
+        expect(bodyClassList.remove).toHaveBeenCalledWith('youtnote-mobile-fullscreen');
+    });
+
+    it('marks nothing when the container is not mounted yet', () => {
+        const globalBodyClassList = { add: vi.fn(), remove: vi.fn() };
+        const cleanup = applyMobileFullscreenChrome(null, { body: { classList: globalBodyClassList } } as unknown as Document);
+
+        expect(globalBodyClassList.add).toHaveBeenCalledWith('youtnote-mobile-fullscreen');
+        expect(() => cleanup()).not.toThrow();
     });
 });

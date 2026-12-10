@@ -6,6 +6,8 @@ import {
 	cycleNoteStyle,
 	mergeUiPreferences,
 	loadUiPreferences,
+	loadMobileFullscreen,
+	saveMobileFullscreen,
 	saveUiPreferences,
 } from './uiPreferences';
 
@@ -88,5 +90,49 @@ describe('ui preference storage', () => {
 	it('falls back to the defaults for a corrupt entry', () => {
 		localStorage.setItem('youtnote-ui-preferences', '{not json');
 		expect(loadUiPreferences()).toEqual(DEFAULT_UI_PREFERENCES);
+	});
+});
+describe('mobile full screen storage', () => {
+	const memory = new Map<string, string>();
+
+	beforeEach(() => {
+		memory.clear();
+		vi.stubGlobal('localStorage', {
+			getItem: (key: string) => memory.get(key) ?? null,
+			setItem: (key: string, value: string) => { memory.set(key, value); },
+			removeItem: (key: string) => { memory.delete(key); },
+			clear: () => { memory.clear(); },
+		});
+	});
+
+	afterEach(() => {
+		vi.unstubAllGlobals();
+	});
+
+	it('is off on a device that has never used it', () => {
+		expect(loadMobileFullscreen()).toBe(false);
+	});
+
+	it('round-trips both values', () => {
+		saveMobileFullscreen(true);
+		expect(loadMobileFullscreen()).toBe(true);
+		saveMobileFullscreen(false);
+		expect(loadMobileFullscreen()).toBe(false);
+	});
+
+	it('reads anything that is not the stored true as off', () => {
+		// A build that wrote another shape must not open the view into a mode
+		// its button is not showing.
+		vi.stubGlobal('localStorage', {
+			getItem: () => 'yes',
+			setItem: () => undefined,
+		});
+		expect(loadMobileFullscreen()).toBe(false);
+	});
+
+	it('stays off when storage is missing', () => {
+		vi.unstubAllGlobals();
+		expect(loadMobileFullscreen()).toBe(false);
+		expect(() => saveMobileFullscreen(true)).not.toThrow();
 	});
 });

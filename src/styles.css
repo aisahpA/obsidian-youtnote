@@ -189,13 +189,16 @@ to avoid conflicts with other plugins */
     overscroll-behavior: contain;
 }
 
-.is-mobile .youtnote-plugin__plugin-container.youtnote-plugin__focus-editing .youtnote-plugin__player-container,
-.is-mobile .youtnote-plugin__plugin-container.youtnote-plugin__focus-editing.youtnote-plugin__iframe-sticky .youtnote-plugin__player-container {
-    /* Pinned by the card now, so only one box sticks in editing. */
+.workspace-leaf-content.youtnote-plugin__mobile-fullscreen .youtnote-plugin__plugin-container.youtnote-plugin__focus-editing .youtnote-plugin__player-container,
+.workspace-leaf-content.youtnote-plugin__mobile-fullscreen .youtnote-plugin__plugin-container.youtnote-plugin__focus-editing.youtnote-plugin__iframe-sticky .youtnote-plugin__player-container {
+    /* Pinned by the card now, so only one box sticks in editing. Full screen
+       only: with the 118px strip gone there would be nothing above the editor
+       on a phone that is not full screen, so that keeps the strip and this
+       rule gives the player its own 16:9 box at the container's width. */
     position: static;
-    height: 118px;
-    aspect-ratio: auto;
-    flex: 0 0 118px;
+    height: auto;
+    aspect-ratio: 16 / 9;
+    flex: 0 0 auto;
     margin: 0;
     border-radius: 0;
     border: none;
@@ -275,8 +278,9 @@ to avoid conflicts with other plugins */
     /* The row states set `position: relative`, and those selectors carry the
        list's layout class, so matching them here is what lets the pin win. */
     position: sticky;
-    /* The strip: 118px of video plus its 1px divider. */
-    top: calc(118px + var(--border-width));
+    /* The strip: 118px of video plus its 1px divider, and on a full-screen
+       phone the video's own 16:9 box — kept in the variable next to the list. */
+    top: var(--youtnote-focus-strip-top);
     background-color: var(--background-primary);
     /* No stretch of its own: a 40vh tail used to hold the editor open below the
        keyboard and to vary with the note count. */
@@ -404,11 +408,11 @@ to avoid conflicts with other plugins */
     border-bottom: none;
 }
 
-/* Editing: the card is only the shrunken video. The search row would eat the
-   room the keyboard leaves, and the strip must not pin — the editor scrolls.
-   No height of its own: the 118px player inside already sets it, and a fixed
-   height here clipped the video to nothing. This comes after the sticky rules
-   above so it wins on equal specificity. */
+/* Editing: the card is only the video. The search row would eat the room the
+   keyboard leaves, and the strip must not pin — the editor scrolls.
+   No height of its own: the player inside keeps its 16:9 box and already sets
+   it, and a fixed height here clipped the video to nothing. This comes after
+   the sticky rules above so it wins on equal specificity. */
 .is-mobile .youtnote-plugin__plugin-container.youtnote-plugin__focus-editing .youtnote-plugin__player-card,
 .is-mobile .youtnote-plugin__plugin-container.youtnote-plugin__focus-editing.youtnote-plugin__iframe-sticky .youtnote-plugin__player-card {
     /* While editing the strip is pinned whether or not the setting pins the
@@ -2388,6 +2392,10 @@ button.youtnote-plugin__add-btn {
        a phone. A named container is queryable only on the list. */
     container-type: inline-size;
     container-name: youtnote-notes;
+    /* The editing note pins right under the strip. Not full screen, the strip
+       is a fixed 118px. The full-screen leaf overrides it: there the player is
+       a 16:9 box at the view's width, and `cqw` is that same width. */
+    --youtnote-focus-strip-top: calc(118px + var(--border-width));
 }
 
 /* The box: fill, border, radius, 12px all round — main's card, unchanged. The
@@ -2683,4 +2691,108 @@ button.youtnote-plugin__add-btn {
 /* Applies to all buttons except add video, add note and submit video url */
 .is-mobile .youtnote-plugin__plugin-container button:not(.youtnote-plugin__add-note-btn):not(.youtnote-plugin__add-video-submit){
     height: auto;
+}
+
+/* ---------------------------------- */
+/* Phone full screen (our own mode)   */
+/* ---------------------------------- */
+
+/* Entered from the button at the end of the pinned search row. The mode is the
+   plugin's, not Obsidian's auto full screen: the title row over the video and
+   the nav bar sliding back in on every scroll are exactly what it exists to
+   avoid. The body class is set by the view while a full-screen leaf is active
+   and removed when it is not, so another note keeps its chrome.
+
+   Only chrome is hidden here. The view already sits below the status bar (it
+   is not a real full screen), so the card and the list stay where Obsidian put
+   them and no offset or spacer is needed on top of that.
+
+   The row the user sees over the video is the leaf's own .view-header (it
+   carries the title and the action buttons), not the workspace tab header:
+   mobile Obsidian never renders the latter, which is why hiding it changed
+   nothing. The class goes on the leaf's content element, which is the shared
+   parent of the header and our content: the header is a sibling of the
+   container React mounts into, so a rule rooted at the container cannot reach
+   it. Only the full-screen leaf carries the class, so other notes keep theirs. */
+.workspace-leaf-content.youtnote-plugin__mobile-fullscreen .view-header {
+    display: none;
+}
+
+/* The header is a flex item in Obsidian's mobile column that is switched off
+   when the view's content is scrolled, and a flex column then centres what is
+   left over. One item showing means the content was pushed back down twice:
+   full screen on a leaf that also carried a tab header rendered a blank band
+   of the title row's size above the video. Pinning the column to the top is
+   what makes the header's absence mean "no space", not "half the space". */
+.workspace-leaf-content.youtnote-plugin__mobile-fullscreen {
+    justify-content: flex-start;
+}
+
+/* The header is what carries the content's clearance from the status bar: it
+   holds a safe-area top margin of its own, and the content underneath holds a
+   bigger one (--view-top-spacing, 98.49px = safe area + header) to clear it.
+   Hiding the header leaves that second margin pushing the video down an empty
+   screen's worth. The clearance itself still has to stay - the leaf starts at
+   the top of the display - so it is rebuilt from the safe area, which is
+   exactly what the header was contributing.
+
+   `!important` is load-bearing, not laziness: the offset is 98.4906px and our
+   margin silently stayed at 98.4906px through two rounds of edits, so the
+   winning declaration comes from somewhere outside this file (a theme or an
+   inline style Obsidian writes). Both of ours have the same specificity, so
+   only the importance settles it. A class on the leaf, not a `data-type`, is
+   what keeps it off every other view; the fallback still keeps the video off
+   the status bar when the safe-area variable is missing. */
+.workspace-leaf-content.youtnote-plugin__mobile-fullscreen > .view-content {
+    margin-top: max(var(--safe-area-inset-top, 0px), 4px) !important;
+}
+
+/* pianyu hides its nav bar the same way — a body class plus :has(), because the
+   nav bar's own element is not ours to select on its own. */
+body.youtnote-mobile-fullscreen:has(.mobile-navbar) .mobile-navbar {
+    display: none;
+}
+
+/* The nav bar's height variables do not go to zero when it is hidden, so the
+   bottom inset is rebuilt from the safe area instead of inherited. */
+body.youtnote-mobile-fullscreen:has(.mobile-navbar) {
+    --navbar-height: 0px;
+    --navbar-bottom-offset: 0px;
+}
+
+/* The list ends above the gesture bar once the nav bar stops covering it. */
+.is-phone .youtnote-plugin__plugin-container.youtnote-plugin__mobile-fullscreen .youtnote-plugin__notes-pane {
+    padding-bottom: calc(52px + var(--size-4-4) * 2 + var(--safe-area-inset-bottom, 0px));
+}
+
+/* Full screen drops the side gutters as well: the video is the point of the
+   mode, and 8px of page beside a 16:9 box is height it does not get back. */
+.is-mobile .workspace-leaf-content.youtnote-plugin__mobile-fullscreen .youtnote-plugin__plugin-container {
+    padding-left: 0;
+    padding-right: 0;
+}
+
+/* Editing in full screen: the player becomes a 16:9 box at the view's width,
+   so the strip it pins the editor under grows with that width. */
+.workspace-leaf-content.youtnote-plugin__mobile-fullscreen .youtnote-plugin__notes-list.is-card {
+    --youtnote-focus-strip-top: calc(94cqw + var(--border-width));
+}
+
+/* Same size as the other row buttons; the lit state marks the mode as staying
+   on rather than as a momentary press. */
+.youtnote-plugin__fullscreen-btn.is-active {
+    color: var(--interactive-accent);
+    background-color: var(--background-modifier-hover);
+}
+
+/* The five controls are fixed width, so the search field is what gives: it was
+   overflowing the row by a hair and squeezing the new button into a purple
+   sliver. Reclaiming the field's right margin (it already has internal padding
+   for the clear button) buys the room back without shrinking any target. */
+.is-phone .youtnote-plugin__note-tool-row .youtnote-plugin__note-search-container {
+    margin-right: 0;
+}
+
+.is-phone .youtnote-plugin__note-tool-row {
+    gap: var(--size-4-1);
 }
