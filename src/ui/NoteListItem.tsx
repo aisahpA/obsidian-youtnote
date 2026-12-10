@@ -2,8 +2,9 @@ import React, { useRef, useEffect } from 'react';
 import classNames from 'classnames';
 import { MarkdownRenderer, Component, setIcon, Menu, Platform } from 'obsidian';
 import { ObsidianEditor } from './ObsidianEditor';
-import { formatNoteTimestamp, isSafeExternalUrl } from '../utils';
+import { extractYouTubeId, formatNoteTimestamp, isSafeExternalUrl } from '../utils';
 import { ConfirmModal } from './MessageBoxes';
+import { showYoutnoteNotice } from '../notices';
 import { NoteListItemProps } from '../types';
 
 // Component for markdown rendering
@@ -116,6 +117,7 @@ export const NoteListItem: React.FC<NoteListItemProps> = React.memo(({
     app,
     view,
     note,
+    video,
     isExpanded,
     isActive,
     isPlaying,
@@ -220,6 +222,42 @@ export const NoteListItem: React.FC<NoteListItemProps> = React.memo(({
         ).open();
     };
 
+    /**
+     * Copies the note as Markdown, prefixed with a link back to the video so a
+     * pasted note lands somewhere it can be played from.
+     *
+     * General notes link to the video itself; timestamped ones link to the
+     * moment. The timestamp is formatted by the note's own position, not the
+     * video length — the same rule the card uses, so the copied line reads the
+     * same as the row it came from.
+     */
+    const copyNoteMarkdown = async () => {
+        try {
+            let text = note.bodyMarkdown;
+            if (video) {
+                if (isGeneral) {
+                    text = `[${video.title || video.url}](${video.url})\n\n${note.bodyMarkdown}`;
+                } else {
+                    const ytId = extractYouTubeId(video.url);
+                    const timestampUrl = ytId
+                        ? `https://youtu.be/${ytId}?t=${Math.floor(note.timestampSec)}`
+                        : video.url;
+                    text = `[${formatNoteTimestamp(note.timestampSec)}](${timestampUrl})\n${note.bodyMarkdown}`;
+                }
+            }
+            await navigator.clipboard.writeText(text);
+            showYoutnoteNotice('Note copied to the clipboard!', { duration: 2000 });
+        } catch (err) {
+            console.error('Failed to copy note:', err);
+            showYoutnoteNotice('Failed to copy note!', { severity: 'error' });
+        }
+    };
+
+    const handleCopyClick = (e: React.MouseEvent) => {
+        e.stopPropagation();
+        void copyNoteMarkdown();
+    };
+
     const handleDoneClick = (e: React.MouseEvent<HTMLButtonElement>) => {
         e.preventDefault();
         e.stopPropagation();
@@ -234,7 +272,9 @@ export const NoteListItem: React.FC<NoteListItemProps> = React.memo(({
 
     // The menu is for the reading state only: while editing, the rail beside the
     // editor carries Done and Cancel, so the menu would only duplicate them.
-    const canOpenMenu = !readOnly && !isEditingTimestamp && !isEditing;
+    // Copy is the exception: reading a note out of a read-only file is exactly
+    // when copying is wanted, so that mode keeps the menu open for it.
+    const canOpenMenu = !isEditingTimestamp && !isEditing;
 
     /** Builds the note menu and shows it at `pos`. */
     const showNoteMenu = (pos: { x: number; y: number }) => {
@@ -243,7 +283,7 @@ export const NoteListItem: React.FC<NoteListItemProps> = React.memo(({
 
         const menu = new Menu();
         
-        if (!isEditing) {
+        if (!readOnly && !isEditing) {
             menu.addItem((item) => {
                 item
                     .setTitle('Edit note')
@@ -254,7 +294,7 @@ export const NoteListItem: React.FC<NoteListItemProps> = React.memo(({
             });
         }
         
-        if (!isGeneral) {
+        if (!readOnly && !isGeneral) {
             menu.addItem((item) => {
                 item
                     .setTitle('Edit timestamp')
@@ -266,17 +306,30 @@ export const NoteListItem: React.FC<NoteListItemProps> = React.memo(({
             });
         }
         
-        menu.addSeparator();
-        
         menu.addItem((item) => {
             item
-                .setTitle('Delete note')
-                .setIcon('trash')
-                .setWarning(true)
+                .setTitle('Copy note as Markdown')
+                .setIcon('copy')
                 .onClick(() => {
-                    confirmDeleteNote();
+                    void copyNoteMarkdown();
                 });
         });
+        
+        // The separator belongs to the destructive action: a read-only note
+        // has only Copy, and a divider under it divides nothing.
+        if (!readOnly) {
+            menu.addSeparator();
+            
+            menu.addItem((item) => {
+                item
+                    .setTitle('Delete note')
+                    .setIcon('trash')
+                    .setWarning(true)
+                    .onClick(() => {
+                        confirmDeleteNote();
+                    });
+            });
+        }
         
         menu.showAtPosition(pos);
     };
@@ -306,6 +359,7 @@ export const NoteListItem: React.FC<NoteListItemProps> = React.memo(({
     };
 
     const editIconRef = useRef<HTMLButtonElement>(null);
+    const copyIconRef = useRef<HTMLButtonElement>(null);
     const deleteIconRef = useRef<HTMLButtonElement>(null);
     const saveEditIconRef = useRef<HTMLButtonElement>(null);
     const cancelEditIconRef = useRef<HTMLButtonElement>(null);
@@ -317,6 +371,10 @@ export const NoteListItem: React.FC<NoteListItemProps> = React.memo(({
         if (editIconRef.current) {
             editIconRef.current.empty();
             setIcon(editIconRef.current, 'pencil');
+        }
+        if (copyIconRef.current) {
+            copyIconRef.current.empty();
+            setIcon(copyIconRef.current, 'copy');
         }
         if (deleteIconRef.current) {
             deleteIconRef.current.empty();
@@ -498,23 +556,36 @@ export const NoteListItem: React.FC<NoteListItemProps> = React.memo(({
             {/* An open note carries its own actions, as on main: edit and delete
                 under the text, behind a divider. While the note is being edited
                 the row stays where it is and greys out — a footer that goes away
-                moves the text under the caret. */}
-            {isExpanded && !readOnly && (
+                moves the text under the caret. Copy is the one action a
+                read-only note keeps: it changes nothing, so the row is still
+                open for it. */}
+            {isExpanded && (
                 <div className="youtnote-plugin__note-actions" onClick={(e) => e.stopPropagation()}>
+                    {!readOnly && (
+                        <button
+                            ref={editIconRef}
+                            type="button"
+                            onClick={handleEditClick}
+                            disabled={isEditing}
+                            aria-label="Edit note"
+                        />
+                    )}
                     <button
-                        ref={editIconRef}
+                        ref={copyIconRef}
                         type="button"
-                        onClick={handleEditClick}
+                        onClick={handleCopyClick}
                         disabled={isEditing}
-                        aria-label="Edit note"
+                        aria-label="Copy note as Markdown"
                     />
-                    <button
-                        ref={deleteIconRef}
-                        type="button"
-                        onClick={handleDelete}
-                        disabled={isEditing}
-                        aria-label="Delete note"
-                    />
+                    {!readOnly && (
+                        <button
+                            ref={deleteIconRef}
+                            type="button"
+                            onClick={handleDelete}
+                            disabled={isEditing}
+                            aria-label="Delete note"
+                        />
+                    )}
                 </div>
             )}
         </div>

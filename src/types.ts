@@ -157,6 +157,8 @@ export interface NoteListItemProps {
     app: App;
     view: YoutnoteViewContext;
     note: Note;
+    /** The note's video, absent when the note outlives it; copy-link uses it. */
+    video: Video | null;
     isExpanded: boolean;
     isActive: boolean;
     /** Derived from the playback position: this note's segment is on screen now. */

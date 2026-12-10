@@ -2134,6 +2134,7 @@ export const YoutubePluginView: React.FC<YoutubePluginViewProps> = ({
                                 app={app}
                                 view={view}
                                 note={note}
+                                video={activeVideo ?? null}
                             isExpanded={currentNoteId === note.id}
                             isActive={currentNoteId === note.id}
                             isPlaying={playingNoteId === note.id}
