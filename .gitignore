@@ -53,3 +53,8 @@ lerna-debug.log*
 *.pid.lock
 tmp/
 temp/
+
+.agents/
+docs/
+reload.local.sh
+reload.sh
