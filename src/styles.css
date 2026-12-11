@@ -206,6 +206,25 @@ to avoid conflicts with other plugins */
     background-color: var(--background-primary);
 }
 
+/* Not full screen: the player shrinks to the 118px strip above the editor
+   instead of filling a 16:9 box. This is the counterpart of the rule above —
+   ada9d9b dropped it while adding full screen, so the video kept its whole
+   16:9 block and the strip the editor pins under was empty space. 118px plus
+   the 1px divider is exactly `--youtnote-focus-strip-top`, which is what the
+   editing card pins under. The iframe is not moved, so the video neither
+   reloads nor loses its position. */
+.is-mobile .youtnote-plugin__plugin-container.youtnote-plugin__focus-editing:not(.youtnote-plugin__mobile-fullscreen) .youtnote-plugin__player-container {
+    position: static;
+    height: 118px;
+    aspect-ratio: auto;
+    flex: 0 0 118px;
+    margin: 0;
+    border-radius: 0;
+    border: none;
+    border-bottom: var(--border-width) solid var(--background-modifier-border);
+    background-color: var(--background-primary);
+}
+
 /* Collapse the video metadata and empty space around the shrunken player:
    only the iframe itself should survive the shrink. */
 .is-mobile .youtnote-plugin__plugin-container.youtnote-plugin__focus-editing .youtnote-plugin__player-container > :not(.youtnote-plugin__iframe):not(:has(.youtnote-plugin__iframe)) {
@@ -255,31 +274,29 @@ to avoid conflicts with other plugins */
     overflow: visible;
 }
 
-/* Only the note being edited stays in the reading area; the rest of the list is
-   not part of "focus". */
-.is-mobile .youtnote-plugin__plugin-container.youtnote-plugin__focus-editing .youtnote-plugin__note-card:not(.expanded) {
-    display: none;
-}
-
 /* Only the note being edited takes part in the page: the cards above it are
    gone from layout, so the editor's box starts directly under the strip. They
    used to stay in flow, and then the page's own scroll height (and with it the
    pinned strip's travel limit) changed with whichever note was opened — which
-   is why the strip sat a different distance from the editor every time. */
-.is-mobile .youtnote-plugin__plugin-container.youtnote-plugin__focus-editing .youtnote-plugin__note-card:not(.expanded) {
+   is why the strip sat a different distance from the editor every time.
+   `is-editing` is the state that counts: the row's double tap starts the edit
+   without expanding the note first, and keying on `expanded` hid the very card
+   that was open — the screen went blank the moment editing began. */
+.is-mobile .youtnote-plugin__plugin-container.youtnote-plugin__focus-editing .youtnote-plugin__note-card:not(.is-editing) {
     display: none !important;
 }
 
 /* The editing note pins right under the strip. It stays put while the editor
    scrolls on its own, so the distance between the strip and the first line is
-   a constant no matter where the page happens to be scrolled. */
-.is-mobile .youtnote-plugin__plugin-container.youtnote-plugin__focus-editing .youtnote-plugin__note-card.expanded,
+   a constant no matter where the page happens to be scrolled. Only the editing
+   card pins: an expanded-but-not-editing card is hidden above. */
 .is-mobile .youtnote-plugin__plugin-container.youtnote-plugin__focus-editing .youtnote-plugin__note-card.is-editing {
     /* The row states set `position: relative`, and those selectors carry the
        list's layout class, so matching them here is what lets the pin win. */
     position: sticky;
-    /* The strip: 118px of video plus its 1px divider, and on a full-screen
-       phone the video's own 16:9 box — kept in the variable next to the list. */
+    /* The strip: 118px of video plus its 1px divider when the view is not full
+       screen, and the video's own 16:9 box when it is — the variable is
+       defined on the list below, for the layout the list actually has. */
     top: var(--youtnote-focus-strip-top);
     background-color: var(--background-primary);
     /* No stretch of its own: a 40vh tail used to hold the editor open below the
@@ -298,6 +315,11 @@ to avoid conflicts with other plugins */
 .is-mobile .youtnote-plugin__plugin-container.youtnote-plugin__focus-editing .youtnote-plugin__notes-list {
     display: flex;
     flex-direction: column;
+    /* The strip the editing card pins below: 118px of video plus its 1px
+       divider. The full-screen leaf overrides this with the video's own 16:9
+       box — defining it here keeps the list layout (not just the card one)
+       from pinning the card at `top: auto`, which left it unpinned entirely. */
+    --youtnote-focus-strip-top: calc(118px + var(--border-width));
     /* The note states only for the card being edited: the rest of the list is
        out of the layout, and each leftover entry still added one row gap. */
     gap: 0;
@@ -319,10 +341,24 @@ to avoid conflicts with other plugins */
     flex: 0 0 auto;
     /* A floor, not unbounded growth: past this the editor scrolls its own text
        (CodeMirror only renders what its own scroller shows). The card stays
-       pinned, so that text scrolls under the strip and out of sight. */
-    min-height: 45vh;
+       pinned, so that text scrolls under the strip and out of sight.
+       A grid with a `minmax` row gives the editor a used height: `height: 100%`
+       on the CodeMirror chain below resolves against a definite box, so the
+       content area covers the whole floor and a tap anywhere in it lands on
+       the caret. A bare `min-height` left the chain at its 24px text height
+       inside a 45vh frame — the frame was blank and dead to taps. */
+    display: grid;
+    grid-template-rows: minmax(45vh, max-content);
     max-height: 55vh;
-    overflow: visible;
+    overflow: hidden;
+}
+
+/* The definite height continues down the chain; CodeMirror's own flex column
+   then lets the content area fill the scroller (`min-height: 100%` above). */
+.is-mobile .youtnote-plugin__plugin-container.youtnote-plugin__focus-editing .youtnote-plugin__obsidian-editor-container .markdown-source-view,
+.is-mobile .youtnote-plugin__plugin-container.youtnote-plugin__focus-editing .youtnote-plugin__obsidian-editor-container .cm-editor {
+    height: 100%;
+    min-height: 0;
 }
 
 .is-mobile .youtnote-plugin__plugin-container.youtnote-plugin__focus-editing .youtnote-plugin__obsidian-editor-container .cm-scroller {
@@ -2373,10 +2409,6 @@ button.youtnote-plugin__add-btn {
        a phone. A named container is queryable only on the list. */
     container-type: inline-size;
     container-name: youtnote-notes;
-    /* The editing note pins right under the strip. Not full screen, the strip
-       is a fixed 118px. The full-screen leaf overrides it: there the player is
-       a 16:9 box at the view's width, and `cqw` is that same width. */
-    --youtnote-focus-strip-top: calc(118px + var(--border-width));
 }
 
 /* The box: fill, border, radius, 12px all round — main's card, unchanged. The
@@ -2730,14 +2762,22 @@ button.youtnote-plugin__add-btn {
 }
 
 /* pianyu hides its nav bar the same way — a body class plus :has(), because the
-   nav bar's own element is not ours to select on its own. */
-body.youtnote-mobile-fullscreen:has(.mobile-navbar) .mobile-navbar {
+   nav bar's own element is not ours to select on its own.
+ *
+ * The body class alone is not enough: the body is shared by every tab, so a
+ * full-screen tab left the nav bar hidden on all of them. Gate the whole thing
+ * on the full-screen leaf being the active one — `mod-active` is what Obsidian
+ * puts on the leaf holding the current tab (themes select on it too), and a
+ * leaf keeps its classes while it sits in the background, so this checks the
+ * active state rather than the view's own state. */
+body:has(.workspace-leaf.mod-active .workspace-leaf-content.youtnote-plugin__mobile-fullscreen) .mobile-navbar {
     display: none;
 }
 
 /* The nav bar's height variables do not go to zero when it is hidden, so the
-   bottom inset is rebuilt from the safe area instead of inherited. */
-body.youtnote-mobile-fullscreen:has(.mobile-navbar) {
+   bottom inset is rebuilt from the safe area instead of inherited. Scoped to
+   the active full-screen leaf for the same reason as the rule above. */
+body:has(.workspace-leaf.mod-active .workspace-leaf-content.youtnote-plugin__mobile-fullscreen) {
     --navbar-height: 0px;
     --navbar-bottom-offset: 0px;
 }
@@ -2755,9 +2795,12 @@ body.youtnote-mobile-fullscreen:has(.mobile-navbar) {
 }
 
 /* Editing in full screen: the player becomes a 16:9 box at the view's width,
-   so the strip it pins the editor under grows with that width. */
-.workspace-leaf-content.youtnote-plugin__mobile-fullscreen .youtnote-plugin__notes-list.is-card {
-    --youtnote-focus-strip-top: calc(94cqw + var(--border-width));
+   so the strip it pins the editor under grows with that width. Full screen
+   drops the gutters, so the 16:9 box is the viewport's width — the same value
+   in either notes layout (the card layout is narrower than the video, which is
+   why its own width was the wrong thing to measure). */
+.workspace-leaf-content.youtnote-plugin__mobile-fullscreen .youtnote-plugin__plugin-container.youtnote-plugin__focus-editing .youtnote-plugin__notes-list {
+    --youtnote-focus-strip-top: calc(100vw * 9 / 16 + var(--border-width));
 }
 
 /* Same size as the other row buttons; the lit state marks the mode as staying
