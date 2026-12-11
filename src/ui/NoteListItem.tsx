@@ -71,14 +71,6 @@ const MarkdownNoteBody: React.FC<{ app: import('obsidian').App; body: string; so
 MarkdownNoteBody.displayName = 'MarkdownNoteBody';
 
 /**
- * How long a click waits for a possible second one. Only the timestamp block
- * still has a double click (edit the timestamp) next to a single click (play),
- * and the browser delivers one click before the dblclick: without this window
- * the seek would run again right before the editor showed up.
- */
-const DOUBLE_CLICK_MS = 300;
-
-/**
  * The note's content column. It owns the "read" gesture and nothing else.
  *
  * The click reach stops at the zone rather than the card: the timestamp block
@@ -151,7 +143,7 @@ export const NoteListItem: React.FC<NoteListItemProps> = React.memo(({
     // The row itself has no double click: editing is reached from the row's
     // own edit action, so a fast tap can only ever open or fold.
 
-    /** Timestamp block: seek the video. Making it the row is not this click's job. */
+    /** Timestamp block: seek the video. Seeking names a moment, never a fold. */
     const handleTimestampClick = (e: React.MouseEvent) => {
         if (e.button !== 0) return;
         e.stopPropagation();
@@ -159,26 +151,27 @@ export const NoteListItem: React.FC<NoteListItemProps> = React.memo(({
     };
 
     /**
-     * The card opens and folds the note: one click makes it the open note, a
-     * second folds it. Only the card's own area answers — its padding, its
-     * frame and the header beside the timestamp. The whole body zone, text and
-     * panel alike, stops its own clicks, so reading never folds a note by
-     * accident. Elements with a meaning of their own stop their clicks too
-     * (the timestamp plays, the action row edits).
+     * The card opens and folds the note and lights it: one click shows the
+     * whole body, a second folds it, and the row stays lit either way. Only
+     * the card's own area answers — its padding, its frame and the header
+     * beside the timestamp. The whole body zone, text and panel alike, stops
+     * its own clicks, so reading never folds a note by accident. Elements with
+     * a meaning of their own stop their clicks too (the timestamp plays, the
+     * action row edits).
      */
     const handleCardClick = (e: React.MouseEvent<HTMLElement>) => {
         if (isEditing) return;
         // A link keeps its own meaning and a button its own action; everything
         // else on the card, the text included, folds and unfolds the note.
         if ((e.target as HTMLElement).closest('a, button')) return;
-        onToggleExpand(e, note.id, note.timestampSec);
+        onToggleExpand(e, note.id);
     };
 
     /** A general note has no timestamp to seek: its first cell reads the note instead. */
     const handleGeneralLabelClick = (e: React.MouseEvent<HTMLElement>) => {
         e.stopPropagation();
         if (isEditing) return;
-        onToggleExpand(e, note.id, note.timestampSec);
+        onToggleExpand(e, note.id);
     };
 
     /**
@@ -189,15 +182,15 @@ export const NoteListItem: React.FC<NoteListItemProps> = React.memo(({
      * own meaning — opening a note is not an edit — so a double click that
      * lands on one is left alone.
      */
-    const handleBodyDoubleClick = (e: React.MouseEvent<HTMLDivElement>) => {
+    const handleBodyDoubleClick = (_e: React.MouseEvent<HTMLDivElement>) => {
         if (readOnly) return;
         // Own the word selection too: a double click selects it, and a caret
         // blinking beside a stray selection reads as a glitch.
         window.getSelection()?.removeAllRanges();
-        // The note being opened becomes the open note: the editor should come
-        // up showing all of the text, not clipped to the folded preview.
+        // Selection lights the row; it does not open or fold it. The editor
+        // replaces the body in place, so a folded row edits without first being
+        // expanded. Selection never seeks, so editing drags no video with it.
         onSelect(note.id, note.timestampSec);
-        if (!isExpanded) onToggleExpand(e, note.id, note.timestampSec);
         onStartEdit(note.id, note.bodyMarkdown);
     };
 
@@ -341,8 +334,10 @@ export const NoteListItem: React.FC<NoteListItemProps> = React.memo(({
         e.preventDefault();
         e.stopPropagation();
 
-        // Opening a menu must not move the video: the user came for the actions,
-        // not for a new playhead position.
+        // The menu is about this row: light it before the menu opens, so the
+        // row the actions apply to is the row the list is on. It still must not
+        // move the video — the user came for the actions, not for a playhead.
+        onSelect(note.id, note.timestampSec);
         showNoteMenu({ x: e.clientX, y: e.clientY });
     };
 
@@ -380,7 +375,7 @@ export const NoteListItem: React.FC<NoteListItemProps> = React.memo(({
             deleteIconRef.current.empty();
             setIcon(deleteIconRef.current, 'trash');
         }
-    }, [isExpanded]);
+    }, [isActive]);
 
     useEffect(() => {
         if (saveEditIconRef.current) {
@@ -559,7 +554,9 @@ export const NoteListItem: React.FC<NoteListItemProps> = React.memo(({
                 moves the text under the caret. Copy is the one action a
                 read-only note keeps: it changes nothing, so the row is still
                 open for it. */}
-            {isExpanded && (
+            {/* The actions belong to the lit row, not the open one: expanding
+                is reading, and a row being read is not a row being edited. */}
+            {isActive && (
                 <div className="youtnote-plugin__note-actions" onClick={(e) => e.stopPropagation()}>
                     {!readOnly && (
                         <button

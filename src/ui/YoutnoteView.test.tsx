@@ -2,7 +2,7 @@ import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest';
 import { Platform, setIcon } from 'obsidian';
 import type { Note, Video } from '../types';
 import { calculateTotalWords, calculateTotalCharacters } from '../utils';
-import { seekToSelection } from '../playback';
+import { isPlayerPlaying, seekToSelection } from '../playback';
 
 /**
  * The harness has no localStorage (uiPreferences falls back to "remember
@@ -77,6 +77,8 @@ vi.mock('../PlayerAdapter', () => ({
 
 vi.mock('../playback', () => ({
     seekToSelection: vi.fn(),
+    // The card opens read this; a mocked module must answer or the open throws.
+    isPlayerPlaying: vi.fn(async () => false),
     PlaybackPositionMemory: class {
         get version() { return 0; }
         isEnabled() { return false; }
@@ -1321,6 +1323,15 @@ describe('note card hot zones', () => {
      * Every tap is stamped by the pane's capture handler before a row sees it,
      * so a case stamps the same clock as it moves the system time.
      */
+    /**
+     * The click handlers read the player before they seek, so the seek lands one
+     * microtask later. A case that asserts on it has to let that turn run.
+     */
+    async function flushMicrotasks() {
+        await Promise.resolve();
+        await Promise.resolve();
+    }
+
     function event(opts: { button?: number; target?: unknown } = {}) {
         return {
             button: opts.button ?? 0,
@@ -1329,19 +1340,15 @@ describe('note card hot zones', () => {
         };
     }
 
-    it('folds and unfolds the note when its body is clicked', () => {
-        const { item, isExpanded } = noteSetup();
-        (item.props!.onToggleExpand as (e: unknown, id: unknown, ts: number) => void)(event(), NOTE, TS);
+    it('folds and unfolds the note when its body is clicked', async () => {
+        const { isExpanded, props } = noteSetup();
+        // Each gesture reads the row as the click left it, so the handler is
+        // taken from the render after the previous click — a real click also
+        // lands on a page that was re-rendered in between.
+        (firstNoteItem(renderView(props))!.props!.onToggleExpand as (e: unknown, id: unknown, ts: number) => void)(event(), NOTE, TS);
         expect(isExpanded()).toBe(true);
-        // Folding waits out the double-click window (see isRepeatedTap): two
-        // taps 400ms apart are two gestures.
-        vi.useFakeTimers();
-        vi.setSystemTime(Date.now() + 400);
-        try {
-            (item.props!.onToggleExpand as (e: unknown, id: unknown, ts: number) => void)(event(), NOTE, TS);
-        } finally {
-            vi.useRealTimers();
-        }
+        await flushMicrotasks();
+        (firstNoteItem(renderView(props))!.props!.onToggleExpand as (e: unknown, id: unknown, ts: number) => void)(event(), NOTE, TS);
         expect(isExpanded()).toBe(false);
     });
 
@@ -1353,9 +1360,10 @@ describe('note card hot zones', () => {
         expect((e.stopPropagation as ReturnType<typeof vi.fn>)).toHaveBeenCalled();
     });
 
-    it('seeks the player when the timestamp is clicked', () => {
+    it('seeks the player when the timestamp is clicked', async () => {
         const { item } = noteSetup();
         (item.props!.onSeek as (id: unknown, ts: number) => void)(NOTE, TS);
+        await flushMicrotasks();
         // The unmounted player arrives as null; the frame may not exist offline,
         // so only the timestamp and its source are asserted here.
         expect(seekToSelection).toHaveBeenCalledWith(
@@ -1363,20 +1371,61 @@ describe('note card hot zones', () => {
             TS,
             'note',
             expect.anything(),
+            false,
         );
     });
 
-    it('opens the note when its timestamp is clicked, without toggling it shut', () => {
-        // Clicking the timestamp plays and makes that row the open row; it never
-        // folds, so a second click on the same timestamp opens it again rather
-        // than acting as the body's fold.
-        const { item } = noteSetup();
-        const { props } = makeProps({ notes: [inactiveNote()] });
-        renderView(props);
-        (item.props!.onSeek as (id: unknown, ts: number) => void)(NOTE, TS);
-        expect(firstNoteItem(renderView(props))!.props!.isExpanded).toBe(true);
+    it('lights the row when its timestamp is clicked, without expanding it', () => {
+        // Seeking names a moment, not a fold: the row becomes the one the list
+        // is on, and its body stays folded. A second click is the same gesture
+        // again, so it still cannot close anything.
+        const { props } = noteSetup();
         (firstNoteItem(renderView(props))!.props!.onSeek as (id: unknown, ts: number) => void)(NOTE, TS);
+        expect(firstNoteItem(renderView(props))!.props!.isExpanded).toBe(false);
+        expect(firstNoteItem(renderView(props))!.props!.isActive).toBe(true);
+        (firstNoteItem(renderView(props))!.props!.onSeek as (id: unknown, ts: number) => void)(NOTE, TS);
+        expect(firstNoteItem(renderView(props))!.props!.isExpanded).toBe(false);
+        expect(firstNoteItem(renderView(props))!.props!.isActive).toBe(true);
+    });
+
+    it('opens a note without moving the video while it plays', async () => {
+        const { props } = noteSetup();
+        vi.mocked(isPlayerPlaying).mockResolvedValueOnce(true);
+        (firstNoteItem(renderView(props))!.props!.onToggleExpand as (e: unknown, id: unknown, ts: number) => void)(event(), NOTE, TS);
+        // Reading while listening is reading: the row opens, the player keeps
+        // playing where it was.
         expect(firstNoteItem(renderView(props))!.props!.isExpanded).toBe(true);
+        await flushMicrotasks();
+        expect(seekToSelection).not.toHaveBeenCalled();
+    });
+
+    it('does not seek when a row is opened', async () => {
+        // Seeking belongs to the timestamp: opening a note is reading, and
+        // reading never moves the video with it.
+        const { props } = noteSetup();
+        (firstNoteItem(renderView(props))!.props!.onToggleExpand as (e: unknown, id: unknown) => void)(event(), NOTE);
+        await flushMicrotasks();
+        expect(seekToSelection).not.toHaveBeenCalled();
+    });
+
+    it('leaves the player alone when a note is folded', async () => {
+        const { props } = noteSetup();
+        (firstNoteItem(renderView(props))!.props!.onToggleExpand as (e: unknown, id: unknown, ts: number) => void)(event(), NOTE, TS);
+        await flushMicrotasks();
+        vi.mocked(seekToSelection).mockClear();
+        // The second gesture folds the row it opened; a fold puts the note away.
+        (firstNoteItem(renderView(props))!.props!.onToggleExpand as (e: unknown, id: unknown, ts: number) => void)(event(), NOTE, TS);
+        await flushMicrotasks();
+        expect(firstNoteItem(renderView(props))!.props!.isExpanded).toBe(false);
+        expect(seekToSelection).not.toHaveBeenCalled();
+    });
+
+    it('lights the row on selection, without seeking or opening it', () => {
+        const { props } = noteSetup();
+        (firstNoteItem(renderView(props))!.props!.onSelect as (id: unknown, ts: number) => void)(NOTE, TS);
+        expect(seekToSelection).not.toHaveBeenCalled();
+        expect(firstNoteItem(renderView(props))!.props!.isExpanded).toBe(false);
+        expect(firstNoteItem(renderView(props))!.props!.isActive).toBe(true);
     });
 
     it('ignores a seek on a general note that has no timestamp', () => {
@@ -1479,34 +1528,32 @@ describe('one open row (currentNoteId)', () => {
         expect(litIds()).toEqual([A]);
     });
 
-    it('lets go of the row when it is folded, so nothing stays lit', () => {
+    it('lets go of the light when the lit row is clicked again', () => {
         const { openIds, litIds, click } = setup();
         click(A);
-        // Past the double-click window: the fold is a separate gesture now.
-        vi.useFakeTimers();
-        vi.setSystemTime(Date.now() + 400);
-        try {
-            click(A);
-        } finally {
-            vi.useRealTimers();
-        }
+        expect(litIds()).toEqual([A]);
+        // A second click folds the row and releases the light: the only way to
+        // light another row is to click that row, so the same row is the way
+        // to light none.
+        click(A);
         expect(openIds()).toEqual([]);
         expect(litIds()).toEqual([]);
     });
 
-    it('opens the clicked row only, whatever was open before', () => {
+    it('folds an open row and keeps it lit when the light moves elsewhere first', () => {
         const { openIds, litIds, click } = setup();
         click(A);
-        // Separate gestures: switching rows this fast is inside the window
-        // where taps are read as one double click and change nothing.
-        vi.useFakeTimers();
-        vi.setSystemTime(Date.now() + 400);
-        try {
-            click(B);
-        } finally {
-            vi.useRealTimers();
-        }
+        click(B);
+        click(A);
         expect(openIds()).toEqual([B]);
+        expect(litIds()).toEqual([A]);
+    });
+
+    it('keeps the rows that were already open, and moves the light', () => {
+        const { openIds, litIds, click } = setup();
+        click(A);
+        click(B);
+        expect(openIds()).toEqual([A, B]);
         expect(litIds()).toEqual([B]);
     });
 
@@ -1519,15 +1566,107 @@ describe('one open row (currentNoteId)', () => {
         expect(litIds()).toEqual([B]);
     });
 
-    it('clicking a timestamp makes that row the row (open and lit)', () => {
-        const { props, openIds, litIds, itemOf } = setup();
+    it('clicking a timestamp lights the row without opening it', () => {
+        const { props, litIds, itemOf } = setup();
         (itemOf(A).props!.onSeek as (id: Note['id'], ts: number) => void)(A, 10);
-        const after = noteItems(renderView(props))
+        const open = noteItems(renderView(props))
             .filter(i => i.props!.isExpanded === true)
             .map(i => (i.props!.note as Note).id);
-        expect(after).toEqual([A]);
+        expect(open).toEqual([]);
         expect(litIds()).toEqual([A]);
+    });
+});
+
+describe('expand all / collapse all', () => {
+    beforeEach(resetTestState);
+
+    const A = 'n-bulk-a' as Note['id'];
+    const B = 'n-bulk-b' as Note['id'];
+    const C = 'n-bulk-c' as Note['id'];
+
+    function itemsOf(node: unknown, found: VNodeLike[] = []): VNodeLike[] {
+        if (Array.isArray(node)) {
+            node.forEach(child => itemsOf(child, found));
+            return found;
+        }
+        if (!node || typeof node !== 'object') return found;
+        const vnode = node as VNodeLike;
+        if (typeof vnode.props?.onToggleExpand === 'function') found.push(vnode);
+        if (vnode.props?.children !== undefined) itemsOf(vnode.props.children, found);
+        return found;
+    }
+
+    function bulkButton(tree: unknown): VNodeLike {
+        let found: VNodeLike | undefined;
+        const walk = (node: unknown) => {
+            if (found || node === null || node === undefined) return;
+            if (Array.isArray(node)) { node.forEach(walk); return; }
+            if (typeof node !== 'object') return;
+            const vnode = node as VNodeLike;
+            const label = vnode.props?.['aria-label'];
+            if (label === 'Expand all notes' || label === 'Collapse all notes') found = vnode;
+            else walk(vnode.props?.children);
+        };
+        walk(tree);
+        if (!found) throw new Error('bulk expand button not found');
+        return found;
+    }
+
+    function setup() {
+        freshView();
+        const ids = [A, B, C];
+        const { props } = makeProps({
+            notes: ids.map((id, index) => makeNote({ id, timestampSec: 10 * (index + 1), bodyMarkdown: `body-${id}` })),
+        });
+        const openIds = () => itemsOf(renderView(props))
+            .filter(i => i.props!.isExpanded === true)
+            .map(i => (i.props!.note as Note).id);
+        const litIds = () => itemsOf(renderView(props))
+            .filter(i => i.props!.isActive === true)
+            .map(i => (i.props!.note as Note).id);
+        const clickBulk = () => (bulkButton(renderView(props)).props!.onClick as () => void)();
+        const clickRow = (id: Note['id']) => {
+            const item = itemsOf(renderView(props)).find(i => (i.props!.note as Note).id === id)!;
+            const e = { stopPropagation: vi.fn() };
+            (item.props!.onToggleExpand as (e: unknown, id: Note['id']) => void)(e, id);
+        };
+        return { props, openIds, litIds, clickBulk, clickRow };
+    }
+
+    it('opens every row on screen in one click', () => {
+        const { openIds, clickBulk } = setup();
+        expect(openIds()).toEqual([]);
+        clickBulk();
+        expect(openIds()).toEqual([A, B, C]);
+    });
+
+    it('finishes a partly open list instead of folding what is open', () => {
+        const { openIds, clickBulk, clickRow } = setup();
+        clickRow(A);
         expect(openIds()).toEqual([A]);
+        // Partly open reads as "expand all": the open row stays open.
+        clickBulk();
+        expect(openIds()).toEqual([A, B, C]);
+    });
+
+    it('closes them all on the next click', () => {
+        const { openIds, clickBulk } = setup();
+        clickBulk();
+        clickBulk();
+        expect(openIds()).toEqual([]);
+    });
+
+    it('renames itself between the two jobs', () => {
+        const { props, clickBulk } = setup();
+        expect(bulkButton(renderView(props)).props!['aria-label']).toBe('Expand all notes');
+        clickBulk();
+        expect(bulkButton(renderView(props)).props!['aria-label']).toBe('Collapse all notes');
+    });
+
+    it('moves no light: the bulk switch is about bodies, not rows', () => {
+        const { litIds, clickBulk } = setup();
+        clickBulk();
+        expect(litIds()).toEqual([]);
     });
 });
 
@@ -1647,8 +1786,9 @@ describe('revealing a just-added note after editing (pinned player)', () => {
             null, null, null, null, null, null, null, null, false, null,
             null, { painted: true },
         );
-        // `expandedNotes` is read on every render, so its slot cannot be null.
-        hooks.values[11] = new Set();
+        // `expandedNoteIds` (slot 12) is read on every render, so it cannot be
+        // null; slot 11 is the lit row (`currentNoteId`).
+        hooks.values[12] = new Set();
     });
 
     afterEach(() => {

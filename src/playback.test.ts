@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { PlaybackPositionMemory, seekToSelection } from './playback';
+import { PlaybackPositionMemory, isPlayerPlaying, seekToSelection } from './playback';
 import type { PlaybackPositionSource } from './playback';
 import type { YouTubeIframeAdapter } from './PlayerAdapter';
 import type { PluginSettings } from './types';
@@ -59,6 +59,23 @@ describe('seekToSelection', () => {
         expect(adapter.play).toHaveBeenCalledTimes(1);
     });
 
+    it('keeps a playing video playing even with autoplay off', async () => {
+        // A click on a timestamp while the video runs names a moment; stopping
+        // the video is not part of that instruction.
+        const adapter = makeAdapter();
+        await seekToSelection(adapter, 42, 'note', makeSettings(false, false), true);
+        expect(adapter.seek).toHaveBeenCalledWith(42);
+        expect(adapter.play).toHaveBeenCalledTimes(1);
+        expect(adapter.seekAndPause).not.toHaveBeenCalled();
+    });
+
+    it('still honours the autoplay setting when the video was paused', async () => {
+        const adapter = makeAdapter();
+        await seekToSelection(adapter, 42, 'note', makeSettings(true, false), false);
+        expect(adapter.play).toHaveBeenCalledTimes(1);
+        expect(adapter.seekAndPause).not.toHaveBeenCalled();
+    });
+
     it('does nothing without an adapter', async () => {
         await expect(seekToSelection(null, 5, 'note', makeSettings(true, true))).resolves.toBeUndefined();
         await expect(seekToSelection(null, 5, 'caption', makeSettings(true, true))).resolves.toBeUndefined();
@@ -71,6 +88,27 @@ describe('seekToSelection', () => {
             .rejects.toThrow('seek failed');
         expect(adapter.play).not.toHaveBeenCalled();
         expect(adapter.seekAndPause).not.toHaveBeenCalled();
+    });
+});
+
+describe('isPlayerPlaying', () => {
+    const at = (state: number) => ({ getPlayerState: vi.fn(async () => state) });
+
+    it.each([1, 3])('counts state %i as playing', async (state) => {
+        await expect(isPlayerPlaying(at(state))).resolves.toBe(true);
+    });
+
+    it.each([-1, 0, 2, 5])('does not count state %i as playing', async (state) => {
+        await expect(isPlayerPlaying(at(state))).resolves.toBe(false);
+    });
+
+    it('answers no without an adapter', async () => {
+        await expect(isPlayerPlaying(null)).resolves.toBe(false);
+    });
+
+    it('answers no when the state cannot be read', async () => {
+        const failing = { getPlayerState: vi.fn(async () => { throw new Error('gone'); }) };
+        await expect(isPlayerPlaying(failing)).resolves.toBe(false);
     });
 });
 

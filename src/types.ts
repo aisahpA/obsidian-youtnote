@@ -96,8 +96,6 @@ export interface PluginSettings {
 	autoplayOnNoteSelect: boolean;
 	autoplayOnVideoSelect: boolean;
 	autoplayOnCaptionSelect: boolean;
-	singleExpandMode: boolean;
-	persistExpandedState: boolean;
 	newLineTrigger: 'shift+enter' | 'enter';
 	openExportedFile: boolean;
 	showNoteStats: boolean;
@@ -172,7 +170,7 @@ export interface NoteListItemProps {
     newLineTrigger: PluginSettings['newLineTrigger'];
     isGeneral: boolean;
     readOnly: boolean;
-    onToggleExpand: (e: React.MouseEvent<HTMLElement>, noteId: NoteId, timestampSec: number) => void;
+    onToggleExpand: (e: React.MouseEvent<HTMLElement>, noteId: NoteId) => void;
     onSeek: (noteId: NoteId, timestampSec: number) => void;
     onMenuOpened: () => void;
     onSelect: (noteId: NoteId, timestampSec: number) => void;

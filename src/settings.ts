@@ -11,9 +11,7 @@ export const DEFAULT_SETTINGS: PluginSettings = {
 	autoplayOnNoteSelect: false,
 	autoplayOnVideoSelect: false,
 	autoplayOnCaptionSelect: false,
-	singleExpandMode: true,
 	newLineTrigger: 'shift+enter',
-	persistExpandedState: false,
 	openExportedFile: true,
 	showNoteStats: true,
 	switchToNotesAfterTranscriptNote: false,
@@ -150,7 +148,7 @@ export async function refreshAIModelList(
 
 type ToggleKey = keyof Pick<
 	PluginSettings,
-	'pinOnPhone' | 'autoplayOnNoteSelect' | 'autoplayOnVideoSelect' | 'autoplayOnCaptionSelect' | 'singleExpandMode' | 'persistExpandedState' | 'openExportedFile' | 'showNoteStats' | 'autoScrollTranscript' | 'switchToNotesAfterTranscriptNote' | 'rememberPlaybackPosition' | 'uriSchemeEnabled'
+	'pinOnPhone' | 'autoplayOnNoteSelect' | 'autoplayOnVideoSelect' | 'autoplayOnCaptionSelect' | 'openExportedFile' | 'showNoteStats' | 'autoScrollTranscript' | 'switchToNotesAfterTranscriptNote' | 'rememberPlaybackPosition' | 'uriSchemeEnabled'
 >;
 
 type Desc = string | (() => string | DocumentFragment);
@@ -244,12 +242,6 @@ const SETTING_DEFINITIONS: SettingGroupDef[] = [
 				key: 'rememberPlaybackPosition',
 			},
 			{
-				kind: 'toggle',
-				name: 'Single expand mode',
-				desc: 'Only allow one note to be expanded at a time. Expanding a note will collapse others.',
-				key: 'singleExpandMode',
-			},
-			{
 				kind: 'dropdown',
 				name: 'New line trigger',
 				desc: 'Choose how to create a new line when editing notes.',
@@ -258,12 +250,6 @@ const SETTING_DEFINITIONS: SettingGroupDef[] = [
 					'shift+enter': 'Shift+Enter (Enter to save)',
 					'enter': 'Enter (Shift+Enter to save)',
 				},
-			},
-			{
-				kind: 'toggle',
-				name: 'Persist expanded state',
-				desc: 'Remember which notes are expanded when switching between videos or reopening the file.',
-				key: 'persistExpandedState',
 			},
 			{
 				kind: 'toggle',

@@ -1184,8 +1184,16 @@ to avoid conflicts with other plugins */
     transition: background-color 0.15s ease, box-shadow 0.15s ease;
 }
 
-.youtnote-plugin__note-card:hover {
-    background-color: var(--background-modifier-hover);
+/* Hover is a frame, not a fill: the row or card under the pointer gets a faint
+   border and nothing else — same surface, same ink — so "under the pointer"
+   and "open" never share a look. `--text-faint` is strong enough to see on a
+   dark surface, where `--background-modifier-border-hover` all but vanishes. */
+/* The layout blocks below colour the card's frame at the same specificity, so
+   the hover rule has to name the layout too; it stays above the state rules so
+   accent (lit, playing) still wins over "under the pointer". */
+.youtnote-plugin__notes-list.is-card .youtnote-plugin__note-card:hover,
+.youtnote-plugin__notes-list.is-list .youtnote-plugin__note-card:hover {
+    border-color: var(--text-faint);
 }
 
 /* Opening a note reveals the rest of its text and changes nothing else. It used
@@ -1359,18 +1367,6 @@ to avoid conflicts with other plugins */
     content: none;
 }
 
-/* The pill reads as plain as every other row's: the frame carries the state. */
-.youtnote-plugin__notes-list.is-list .youtnote-plugin__note-card.youtnote-plugin__playing-note .youtnote-plugin__timestamp--playable,
-.youtnote-plugin__notes-list.is-list .youtnote-plugin__note-card.youtnote-plugin__playing-note .youtnote-plugin__timestamp--playable:hover {
-    color: var(--text-muted);
-    background-color: var(--background-secondary);
-    border-color: var(--background-modifier-border);
-}
-
-.youtnote-plugin__notes-list.is-list .youtnote-plugin__note-card.youtnote-plugin__playing-note .youtnote-plugin__timestamp-text {
-    font-weight: 400;
-}
-
 /* A row's text is centred on its pill, not levelled by its first line.
    Measured on a 44px text-size: the 26px pill sits at the top of a 36px cell,
    its own text 13px tall inside it, and the note's first line starts 12px down
@@ -1438,15 +1434,12 @@ to avoid conflicts with other plugins */
     pointer-events: none;
 }
 
-.youtnote-plugin__playing-note .youtnote-plugin__timestamp--playable,
-.youtnote-plugin__playing-note .youtnote-plugin__timestamp--playable:hover {
-    color: var(--text-on-accent);
-    background-color: var(--interactive-accent);
-    border-color: var(--interactive-accent);
-}
-
-.youtnote-plugin__playing-note .youtnote-plugin__timestamp-text {
-    font-weight: 600;
+/* Playing marks the triangle, nothing else. Colouring the whole pill put a
+   second accent frame inside the row's own accent frame — two boxes for one
+   position. The row already says "this line", the arrow says "here". */
+.youtnote-plugin__playing-note .youtnote-plugin__timestamp--playable::before {
+    color: var(--interactive-accent);
+    opacity: 1;
 }
 
 /* ---------------------------------------------------------------------------
@@ -1461,13 +1454,13 @@ to avoid conflicts with other plugins */
     position: relative;
     display: inline-flex;
     align-items: center;
-    gap: var(--size-4-1);
+    gap: 6px;
     min-width: var(--youtnote-note-ts-width);
-    min-height: 26px;
+    min-height: 30px;
     margin-top: 4px;
     /* The left padding lives here, not on the card: home themes reset card
        padding with `padding: 0`, which clipped the first digit. */
-    padding: 0 6px 0 var(--youtnote-note-ts-indent);
+    padding: 0 10px 0 var(--youtnote-note-ts-indent);
     box-sizing: border-box;
     border: var(--border-width) solid var(--background-modifier-border);
     border-radius: 6px;
@@ -1485,7 +1478,26 @@ to avoid conflicts with other plugins */
     transition: background-color 0.12s ease, border-color 0.12s ease, color 0.12s ease;
 }
 
-/* A 26px pill is too small to hit with a thumb: this invisible box grows the
+/* The triangle is back: the number alone reads as a label, and a touch screen
+   has no hover to teach that it is a button. Drawn with a border so it takes
+   its colour from the pill (including the playing row's accent fill). */
+.youtnote-plugin__timestamp::before {
+    content: '';
+    flex: 0 0 auto;
+    width: 0;
+    height: 0;
+    border-top: 5px solid transparent;
+    border-bottom: 5px solid transparent;
+    border-left: 7px solid currentColor;
+    opacity: 0.8;
+}
+
+/* The editor is the one state where the number is text, not a button. */
+.youtnote-plugin__timestamp.youtnote-plugin__timestamp-editing::before {
+    content: none;
+}
+
+/* A 30px pill is still small to hit with a thumb: this invisible box grows the
    touch target to 44px without changing the layout. */
 .youtnote-plugin__timestamp::after {
     content: '';
@@ -1759,13 +1771,6 @@ to avoid conflicts with other plugins */
     box-shadow: inset 2px 0 0 var(--interactive-accent);
 }
 
-.youtnote-plugin__note-card.youtnote-plugin__playing-note .youtnote-plugin__timestamp--playable {
-    border-color: var(--interactive-accent);
-    background-color: var(--background-modifier-active-hover);
-    color: var(--interactive-accent);
-    font-weight: 600;
-}
-
 /* The playing tint never overlaps the open-note tint: the open note keeps its
    own background, the play mark is the spine only. */
 /* Only a note that is actually playing keeps the spine; opening a note never
@@ -1805,34 +1810,14 @@ to avoid conflicts with other plugins */
 /* A note longer than the lines the card shows: cut it with an ellipsis on the
    last visible line. The gradient this replaced read as a smudge over the text
    rather than as "there is more". */
-/* Density is a separate axis from layout: how many lines a collapsed note
-   occupies. --youtnote-collapsed-lines is set on the list by density. */
+/* A folded note shows two lines. Opening a row lifts the clamp entirely: how
+   much an open note shows is not a preference, the whole body is the point. */
 .youtnote-plugin__notes-list {
     --youtnote-collapsed-lines: 2;
     /* The height of one text line in a note body; the collapsed cap is a whole
        number of these, so a cut never lands mid-line. The body inherits it, so
        an open note keeps the same first line as a folded one. */
     --youtnote-note-line-height: 1.5;
-}
-
-.youtnote-plugin__notes-list.is-density-two-line {
-    --youtnote-collapsed-lines: 2;
-}
-
-/* "Full text" is the one density where a card never folds: a line count no
-   note reaches, so nothing is ever cut and no ellipsis is drawn. */
-.youtnote-plugin__notes-list.is-density-full {
-    --youtnote-collapsed-lines: 999;
-}
-
-.youtnote-plugin__notes-list.is-density-full .youtnote-plugin__note-card:not(.expanded) .youtnote-plugin__markdown-note-body {
-    display: block;
-    max-height: none;
-    overflow: visible;
-}
-
-.youtnote-plugin__notes-list.is-density-full .youtnote-plugin__note-card:not(.expanded) .youtnote-plugin__markdown-note-body::after {
-    content: none;
 }
 
 /* The folded preview is a line clamp, as it is on main: two lines of text and
@@ -1879,11 +1864,11 @@ to avoid conflicts with other plugins */
     overflow: hidden;
 }
 
-/* An open note reads brighter. Only the colour changes — no size, no weight —
-   so the line box stays exactly where it was. */
-.youtnote-plugin__note-card.expanded .youtnote-plugin__note-body,
-.youtnote-plugin__note-card.expanded .youtnote-plugin__markdown-note-body,
-.youtnote-plugin__note-card.expanded .youtnote-plugin__timestamp {
+/* The lit row reads brighter. Only the colour changes — no size, no weight —
+   so the line box stays exactly where it was. An open row keeps the folded
+   row's ink: opening is about how much text shows, not about being selected. */
+.youtnote-plugin__note-card.youtnote-plugin__active-note .youtnote-plugin__note-body,
+.youtnote-plugin__note-card.youtnote-plugin__active-note .youtnote-plugin__markdown-note-body {
     color: var(--text-normal);
 }
 
@@ -1933,15 +1918,11 @@ to avoid conflicts with other plugins */
     line-height: var(--youtnote-note-line-height, 1.5);
 }
 
-/* Ink and surface always change together: a note reads brighter when it is open
-   and when it is the row you last clicked, and both must also keep that look
-   while the pointer is over it — a hover rule in the same layer would otherwise
-   win on source order and drop the mark the moment the mouse moved away. */
-.youtnote-plugin__note-card.expanded,
-.youtnote-plugin__note-card.expanded:hover,
-.youtnote-plugin__note-card.youtnote-plugin__active-note,
-.youtnote-plugin__note-card.youtnote-plugin__active-note:hover {
-    background-color: var(--background-modifier-hover);
+/* Selecting a row marks its frame, as it does in the card layout: a row that is
+   open and a row that is merely folded look the same, and the light is the only
+   thing that says which row the actions belong to. */
+.youtnote-plugin__notes-list.is-list .youtnote-plugin__note-card.youtnote-plugin__active-note {
+    border-color: var(--interactive-accent);
 }
 
 /* Collapse the rendered markdown's own top/bottom margins: the card grid
@@ -2473,11 +2454,12 @@ button.youtnote-plugin__add-btn {
    and are undone one by one. */
 .youtnote-plugin__notes-list.is-card .youtnote-plugin__timestamp {
     min-width: 0;
-    min-height: 0;
+    min-height: 28px;
     margin-top: 0;
+    gap: 5px;
     /* main: `padding: var(--size-2-1) var(--size-2-3)` — the base rule spends
        its left padding on the row's indent instead. */
-    padding: var(--size-2-1) var(--size-2-3);
+    padding: 0 10px 0 8px;
     /* main: `var(--background-primary)`, the colour of the text panel it sits
        above, which is also the colour of the note itself. */
     background-color: var(--background-primary);

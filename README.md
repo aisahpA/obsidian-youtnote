@@ -87,6 +87,8 @@ For more details on this issue, please **[read here](docs/error-153-ios.md)**.
 3. **Select a video** to load it into the embedded iframe. Switching videos keeps the same player instance for smooth transitions.
 4. **Add notes** using the `+` (or keyboard shortcut): Youtnote auto-grabs the current playback time.
 5. **Edit in Live Preview** by double-clicking a note. Use the configured newline shortcut (`Enter` or `Shift+Enter`) to save.
+   - Click a note's body to show the whole note; click again to fold it back to two lines.
+   - The expand toggle in the notes header opens every visible note at once, and closes them all on the next click (it follows the search filter, so it only acts on what you can see).
 6. **Jump around** by clicking any timestamp: the player seeks (and optionally autoplays) to that moment.
 7. **Add a general note** using the note icon in the notes header, perfect for video summaries or context without a timestamp. One per video.
 8. **Search notes** using the search bar in the notes header to filter by text or timestamp (e.g. `1:23`). Only filters the active video's notes.
@@ -103,7 +105,6 @@ All options live under `Settings → Youtnote`; the autoplay toggles below sit i
 - **Pin video on phone**: Keep the iframe sticky while scrolling on mobile.
 - **Autoplay on note select**: Choose whether seeking to a note timestamp should immediately play.
 - **Autoplay on caption select**: Choose whether clicking a transcript caption timestamp should immediately play. This is independent of the note setting; both are off by default on new installs, and an existing saved note autoplay preference is used to initialize the caption toggle once.
-- **Single expand mode**: Only one note stays expanded at a time.
 - **Persist expanded state**: Remember which notes were expanded when coming back to the video.
 - **New line trigger**: Decide whether `Enter` or `Shift+Enter` inserts a newline vs. saves.
 - **Open exported file**: Automatically open the generated Markdown file in a new tab.

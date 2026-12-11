@@ -673,7 +673,7 @@ export class YoutnoteView extends TextFileView {
     /**
      * The list layout lives in the settings tab, which is several taps away on a
      * phone. The list header gets a button that flips the same setting and
-     * renders at once, so switching density never leaves the notes pane.
+     * renders at once, so switching layout never leaves the notes pane.
      */
     handleChangeUiPreferences = (next: UiPreferences) => {
         this.uiPreferences = next;

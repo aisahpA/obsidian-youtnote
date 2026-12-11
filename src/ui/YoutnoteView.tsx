@@ -3,10 +3,10 @@ import classNames from 'classnames';
 import { requestUrl, setIcon, Platform } from 'obsidian';
 import Sortable, { SortableEvent } from 'sortablejs';
 import { YouTubeIframeAdapter } from '../PlayerAdapter';
-import { PlaybackPositionMemory, seekToSelection } from '../playback';
+import { PlaybackPositionMemory, isPlayerPlaying, seekToSelection } from '../playback';
 import { VideoId, NoteId, Video, Note, TranscriptEntry } from '../types';
 import type { VideoSelectionRequest } from '../types';
-import { DENSITY_ICONS, DENSITY_LABELS, FULLSCREEN_ICONS, STYLE_ICONS, STYLE_LABELS, cycleNoteDensity, cycleNoteStyle, loadMobileFullscreen, loadUiPreferences, saveMobileFullscreen, saveUiPreferences } from '../uiPreferences';
+import { FULLSCREEN_ICONS, STYLE_ICONS, STYLE_LABELS, cycleNoteStyle, loadMobileFullscreen, loadUiPreferences, saveMobileFullscreen, saveUiPreferences } from '../uiPreferences';
 import type { UiPreferences } from '../uiPreferences';
 import { VideoListItem } from './VideoListItem';
 import { NoteListItem } from './NoteListItem';
@@ -197,6 +197,7 @@ export const YoutubePluginView: React.FC<YoutubePluginViewProps> = ({
             return formatSecondsToDisplay(note.timestampSec, maxDuration).toLowerCase().includes(q);
         });
     }, [activeVideoNotes, searchQuery, maxDuration]);
+
     const activeVideoStats = useMemo(() => {
         const noteBodies = activeVideoNotes.map(n => n.bodyMarkdown);
         return {
@@ -277,16 +278,57 @@ export const YoutubePluginView: React.FC<YoutubePluginViewProps> = ({
     const isFetchingTranscript = videoTaskState.transcriptPhase !== null || videoTaskState.aiPhase === 'fetching-transcript';
 
     /**
-     * The one row this list is "on", if any:  the note that is open (read) and
-     * lit at the same time.
+     * The row this list is "on", if any: the one that carries the lit border.
      *
-     * There used to be two sets, a highlight that every gesture wrote and an
-     * expanded set written by some of the same gestures, so the list could show
-     * a note lit but folded, or folded and still lit after a search hid it. One
-     * id is the whole rule: touching a row puts it here, folding it takes it
-     * away, and nothing else in the view keeps a second opinion.
+     * The lit row and the open rows are two questions, answered by two states.
+     * Touching a row lights it; how many rows may be open at once is a
+     * preference, not a property of the light. Keeping them apart is what lets
+     * one row stay lit while every row — or none — is open.
      */
     const [currentNoteId, setCurrentNoteId] = useState<NoteId | null>(null);
+
+    /**
+     * Which rows show their whole body.
+     *
+     * Expansion is a set, not a single id: a reader may keep several notes open
+     * while working through one passage, and the bulk button in the tool row
+     * opens and closes every visible row at once. The lit row is a separate
+     * state — it decides which row shows its action row.
+     */
+    const [expandedNoteIds, setExpandedNoteIds] = useState<Set<NoteId>>(() => new Set());
+
+    const isNoteExpanded = (noteId: NoteId) => expandedNoteIds.has(noteId);
+
+    const expandNote = useCallback((noteId: NoteId) => {
+        setExpandedNoteIds(prev => (prev.has(noteId) ? prev : new Set(prev).add(noteId)));
+    }, []);
+
+    const collapseNote = useCallback((noteId: NoteId) => {
+        setExpandedNoteIds(prev => {
+            if (!prev.has(noteId)) return prev;
+            const next = new Set(prev);
+            next.delete(noteId);
+            return next;
+        });
+    }, []);
+
+    const setNoteExpanded = (noteId: NoteId, expanded: boolean) => {
+        if (expanded) expandNote(noteId);
+        else collapseNote(noteId);
+    };
+
+    /** Row ids the bulk button acts on: what the search left on screen. */
+    const visibleNoteIds = useMemo(() => filteredVideoNotes.map(note => note.id), [filteredVideoNotes]);
+
+    /**
+     * The bulk button reads as one control with two jobs: if every visible row
+     * is already open, the only thing left to do is close them all; otherwise a
+     * click finishes the job by opening the ones still folded. A partly open
+     * list therefore gets "expand all", never a toggle that folds what the
+     * reader just opened.
+     */
+    const allVisibleNotesExpanded = visibleNoteIds.length > 0
+        && visibleNoteIds.every(id => expandedNoteIds.has(id));
     
     // State for active/highlighted note (last note that triggered a seek)
     // Missing values fall back to the per-device defaults so an embedder that
@@ -471,7 +513,9 @@ export const YoutubePluginView: React.FC<YoutubePluginViewProps> = ({
     const EMBEDDING_BLOCKED_TITLE = 'Video cannot be played in Obsidian'
     const EMBEDDING_BLOCKED_MESSAGE = 'This video has embedding disabled by its creator and cannot be played within Obsidian. You can still add notes with manually added timestamps, but you\'ll need to watch the video on YouTube directly.'
 
-    // A different video has a different list: the open row goes with the old one
+    // A different video has a different list. The lit row belongs to the old
+    // one, so it never carries over; the open rows stay, because a note keeps
+    // its id across videos and comes back open when its video does.
     useEffect(() => {
         setCurrentNoteId(null);
         // Clear search query when switching to a different video
@@ -480,7 +524,7 @@ export const YoutubePluginView: React.FC<YoutubePluginViewProps> = ({
         setEditingTranscriptIndex(null);
         setFollowTranscriptPlayback(true);
         setCaptionCenterRequest(null);
-    }, [activeVideoId, settings.persistExpandedState]);
+    }, [activeVideoId]);
 
     // Clear search and caption editing state when toggling between notes and transcript
     useEffect(() => {
@@ -871,8 +915,12 @@ export const YoutubePluginView: React.FC<YoutubePluginViewProps> = ({
         };
     }, [activeVideoId, isPlayerReady]);
 
-    const seekToTimestamp = useCallback(async (timestampSec: number, selection: 'note' | 'caption') => {
-        await seekToSelection(playerAdapterRef.current, timestampSec, selection, settings);
+    const seekToTimestamp = useCallback(async (
+        timestampSec: number,
+        selection: 'note' | 'caption',
+        keepPlaying = false,
+    ) => {
+        await seekToSelection(playerAdapterRef.current, timestampSec, selection, settings, keepPlaying);
     }, [settings.autoplayOnNoteSelect, settings.autoplayOnCaptionSelect]);
 
     const handleVideoSelect = useCallback((id: VideoId) => {
@@ -881,59 +929,58 @@ export const YoutubePluginView: React.FC<YoutubePluginViewProps> = ({
     }, [activeVideoId, setActiveVideoId]);
 
     /**
-     * Body click: read the note in place.
+     * A click on the row shows or hides its whole body, and lights the row.
      *
-     * Only the read state changes here. The playing highlight is driven by the
-     * playback position, so clicking the text never moves the video, never
-     * selects the note, and never reorders or scrolls the list: reading and
-     * playing are two independent states and the row stays where it is.
+     * Reading and playing are independent: the playing highlight is driven by
+     * the playhead, so this never moves the video and never reorders the list.
+     * Seeking belongs to the timestamp alone. Clicking the lit row again lets
+     * go of it (the light only moves to another row by clicking that row), so
+     * the reader has a way back to "none of these"; the action row follows the
+     * light and leaves with it.
      */
-    /**
-     * A card opens and plays from its note in one click: the click already says
-     * which moment the reader is looking at, and making them hit the timestamp
-     * first was a second step to the same place.
-     *
-     * Only opening seeks. Folding a card to get it out of the way must leave
-     * the player where it is, and a general note has no moment to seek to.
-     */
-    const handleNoteToggleExpand = (e: React.MouseEvent, noteId: NoteId, timestampSec?: number) => {
+    const handleNoteToggleExpand = (e: React.MouseEvent, noteId: NoteId) => {
         e.stopPropagation();
         if (isEditingNote(noteId)) return;
+        setNoteExpanded(noteId, !isNoteExpanded(noteId));
+        setCurrentNoteId(currentNoteId === noteId ? null : noteId);
+    };
 
-        // Opening a row makes it the row; folding it lets go of every row. A
-        // folded row that stayed lit was the one state the list could not show
-        // honestly, because lit and open share the same colour.
-        setCurrentNoteId(prev => (prev === noteId ? null : noteId));
-
-        if (timestampSec !== undefined && timestampSec !== -1) {
-            void seekToTimestamp(timestampSec, 'note');
-        }
+    /** The tool-row bulk button: open every visible row, or close them all. */
+    const handleToggleExpandAllVisible = () => {
+        setExpandedNoteIds(prev => {
+            const next = new Set(prev);
+            if (allVisibleNotesExpanded) {
+                for (const id of visibleNoteIds) next.delete(id);
+            } else {
+                for (const id of visibleNoteIds) next.add(id);
+            }
+            return next;
+        });
     };
 
     /** Timestamp block click: play from this note. General notes have no timestamp. */
     const handleNoteSeek = async (noteId: NoteId, timestampSec: number) => {
         if (timestampSec === -1) return;
         setCurrentNoteId(noteId);
-        await seekToTimestamp(timestampSec, 'note');
+        // The timestamp names a moment even while the video runs: seeking there
+        // must not pause what the reader was listening to.
+        const keepPlaying = await isPlayerPlaying(playerAdapterRef.current);
+        await seekToTimestamp(timestampSec, 'note', keepPlaying);
     };
 
-    const handleNoteSelect = async (noteId: NoteId, timestampSec: number) => {
-        // Select note without toggling expand/collapse (used for right-click)
+    /**
+     * Makes a note the selected row without moving the player.
+     *
+     * Both gestures that land here already mean something else: the right click
+     * is opening a menu, and the double click is opening the editor. Neither is
+     * a request to jump, so neither may drag the video with it.
+     */
+    const handleNoteSelect = (noteId: NoteId) => {
         setCurrentNoteId(noteId);
-
-        // General notes have no timestamp — do not seek the player
-        if (timestampSec === -1) return;
-
-        // Handle video playback - PlayerAdapter.seek() has internal waiting logic
-        await seekToTimestamp(timestampSec, 'note');
     };
 
     const isEditingNote = (noteId: NoteId) => !readOnly && editingNoteId === noteId;
 
-    /**
-     * Double click opens the note and its editor in one step: a compact row is
-     * a single line, so editing it without expanding would fight the layout.
-     */
     /**
      * A note is open in the editor. On mobile that editor takes the screen, so
      * the player must not sit on top of it full size: the CSS classes below
@@ -1653,7 +1700,7 @@ export const YoutubePluginView: React.FC<YoutubePluginViewProps> = ({
         />
     );
 
-    // The notes search row: search box, density switch and add button.
+    // The notes search row: search box, expand-all switch and add button.
     // On a phone it renders inside the player card, so the video and this row
     // are one sticky element: two separate sticky boxes have to agree on an
     // offset, and every disagreement showed up as a strip of notes between
@@ -1719,26 +1766,24 @@ export const YoutubePluginView: React.FC<YoutubePluginViewProps> = ({
                                     )}
                                 </div>
                             )}
-                            {/* Density is the visible half of the list's look, so it
-                                lives next to the search box rather than behind the
-                                settings tab. It is per device, never in data.json. */}
+                            {/* One control for the whole list: open every visible
+                                row, then close them all. It acts on what the
+                                search left on screen, so "all" never means the
+                                notes the reader cannot see. */}
                             <button
+                                key={allVisibleNotesExpanded ? 'collapse-all' : 'expand-all'}
                                 ref={(el) => {
                                     if (el) {
                                         el.empty();
-                                        setIcon(el, DENSITY_ICONS[uiPreferences.density]);
+                                        setIcon(el, allVisibleNotesExpanded ? 'chevrons-up' : 'chevrons-down');
                                     }
                                 }}
                                 className="youtnote-plugin__note-tool-btn"
-                                onClick={() => {
-                                    const density = cycleNoteDensity(uiPreferences.density);
-                                    onChangeUiPreferences({ ...uiPreferences, density });
-                                }}
-                                aria-label={`Density: ${DENSITY_LABELS[uiPreferences.density]}`}
+                                onClick={handleToggleExpandAllVisible}
+                                aria-label={allVisibleNotesExpanded ? 'Collapse all notes' : 'Expand all notes'}
                             />
-                            {/* Layout sits beside density because it is the other
-                                half of the same question: how much room a note
-                                gets and how many of them fit on screen. */}
+                            {/* Layout is the other half of the same question: how
+                                much room a note gets and how many fit on screen. */}
                             <button
                                 ref={(el) => {
                                     if (el) {
@@ -2177,7 +2222,6 @@ export const YoutubePluginView: React.FC<YoutubePluginViewProps> = ({
                         'is-card': uiPreferences.style === 'card',
                         // List layout: a plain row per note, the default
                         'is-list': uiPreferences.style === 'list',
-                        [`is-density-${uiPreferences.density}`]: true,
                     })}
                 >
                     {filteredVideoNotes.map(note => (
@@ -2203,7 +2247,7 @@ export const YoutubePluginView: React.FC<YoutubePluginViewProps> = ({
                                 view={view}
                                 note={note}
                                 video={activeVideo ?? null}
-                            isExpanded={currentNoteId === note.id}
+                            isExpanded={isNoteExpanded(note.id)}
                             isActive={currentNoteId === note.id}
                             isPlaying={playingNoteId === note.id}
                             isEditing={!readOnly && editingNoteId === note.id}
@@ -2215,10 +2259,10 @@ export const YoutubePluginView: React.FC<YoutubePluginViewProps> = ({
                             maxDuration={activeVideo?.durationSec || 0}
                             newLineTrigger={settings.newLineTrigger}
                             isGeneral={note.isGeneral === true || note.timestampSec === -1}
-                            onToggleExpand={(e, noteId, ts) => { handleNoteToggleExpand(e, noteId, ts); }}
+                            onToggleExpand={handleNoteToggleExpand}
                             onSeek={(noteId, ts) => { void handleNoteSeek(noteId, ts); }}
                             onMenuOpened={() => {}}
-                            onSelect={(noteId, ts) => { void handleNoteSelect(noteId, ts); }}
+                            onSelect={(noteId) => { handleNoteSelect(noteId); }}
                             onStartEdit={(noteId, body) => { handleStartEdit(noteId, body); }}
                             onSaveEdit={saveNoteEdit}
                             onCancelEdit={cancelNoteEdit}

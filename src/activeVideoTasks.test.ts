@@ -298,8 +298,6 @@ describe('YoutnotePlugin AI task workflow', () => {
             autoplayOnNoteSelect: false,
             autoplayOnVideoSelect: false,
             autoplayOnCaptionSelect: false,
-            singleExpandMode: true,
-            persistExpandedState: false,
             newLineTrigger: 'shift+enter',
             openExportedFile: true,
             showNoteStats: true,

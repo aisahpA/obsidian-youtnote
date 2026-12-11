@@ -1,15 +1,49 @@
 import type { YouTubeIframeAdapter } from './PlayerAdapter';
 import type { PluginSettings } from './types';
 
+/** YouTube player states that mean "sound is coming out": playing and buffering. */
+const YT_STATE_PLAYING = 1;
+const YT_STATE_BUFFERING = 3;
+
+/**
+ * Whether the player is playing right now, read from the adapter's cached state.
+ *
+ * A missing adapter, an unavailable state or a failed read all answer "no": the
+ * click then behaves as it always did instead of losing its seek. The cache is
+ * fed by player messages, so a click landing in the same tick as a pause or a
+ * play can still read the state from before the change; the worst that costs is
+ * one seek the click did not quite ask for.
+ */
+export async function isPlayerPlaying(
+    adapter: Pick<YouTubeIframeAdapter, 'getPlayerState'> | null,
+): Promise<boolean> {
+    if (!adapter) return false;
+    try {
+        const state = await adapter.getPlayerState();
+        return state === YT_STATE_PLAYING || state === YT_STATE_BUFFERING;
+    } catch {
+        return false;
+    }
+}
+
+/**
+ * Moves the player to `timestampSec`.
+ *
+ * `keepPlaying` is for clicks that name a moment while the video is already
+ * running: seeking must not turn playback off as a side effect. When it is
+ * absent the autoplay setting decides, which is what a seek from a paused
+ * player (and every caption click) wants.
+ */
 export async function seekToSelection(
     adapter: Pick<YouTubeIframeAdapter, 'seek' | 'play' | 'seekAndPause'> | null,
     timestampSec: number,
     selection: 'note' | 'caption',
     settings: Pick<PluginSettings, 'autoplayOnNoteSelect' | 'autoplayOnCaptionSelect'>,
+    keepPlaying = false,
 ): Promise<void> {
     if (!adapter) return;
     const autoplay = selection === 'caption' ? settings.autoplayOnCaptionSelect : settings.autoplayOnNoteSelect;
-    if (autoplay) {
+    if (keepPlaying || autoplay) {
         await adapter.seek(timestampSec);
         await adapter.play();
     } else {

@@ -9,15 +9,6 @@
  */
 
 /**
- * How much of a collapsed note is shown.
- *
- * Two values, not three: "two lines" and "full text" are visibly different on
- * every screen, while a one-line variant differed only in padding and leading
- * from two lines, and a switch that changes almost nothing reads as broken.
- */
-export type NoteDensity = 'two-line' | 'full';
-
-/**
  * How the notes list looks.
  *
  * Two layouts, one axis: `list` is a plain row over a shared surface — the
@@ -37,12 +28,10 @@ export type NoteStyle = 'list' | 'card';
 export const NOTE_STYLES: readonly NoteStyle[] = ['list', 'card'];
 
 export interface UiPreferences {
-	density: NoteDensity;
 	style: NoteStyle;
 }
 
 export const DEFAULT_UI_PREFERENCES: UiPreferences = {
-	density: 'two-line',
 	style: 'list',
 };
 
@@ -64,16 +53,13 @@ function mergeStyle(raw: unknown): NoteStyle {
 
 /**
  * Mirrors the persisted shape so a value written by an older or a broken build
- * cannot reach the UI as an unknown string. A retired density (such as the old
- * one-line) falls back to the default instead of leaving the list unstyled.
+ * cannot reach the UI as an unknown string. A stored `density` from an older
+ * build is ignored: the list now folds to two lines and expands to the whole
+ * note, and how much an open note shows is not a preference any more.
  */
 export function mergeUiPreferences(raw: unknown): UiPreferences {
 	const source = raw && typeof raw === 'object' ? raw as Record<string, unknown> : {};
-	const density = source.density;
 	return {
-		density: density === 'two-line' || density === 'full'
-			? density
-			: DEFAULT_UI_PREFERENCES.density,
 		style: mergeStyle(source.style),
 	};
 }
@@ -108,11 +94,6 @@ export function saveUiPreferences(preferences: UiPreferences): void {
 		// A full or disabled store must not break the list: the in-memory value
 		// is already what the user asked for, it just will not survive a reload.
 	}
-}
-
-/** One tap flips between the two densities. */
-export function cycleNoteDensity(current: NoteDensity): NoteDensity {
-	return current === 'two-line' ? 'full' : 'two-line';
 }
 
 /**
@@ -167,16 +148,6 @@ export const STYLE_LABELS: Record<NoteStyle, string> = {
 	card: 'Cards',
 };
 
-/** Icons come from lucide through Obsidian's setIcon; names must exist there. */
-export const DENSITY_ICONS: Record<NoteDensity, string> = {
-	'two-line': 'align-justify',
-	'full': 'align-left',
-};
-
-export const DENSITY_LABELS: Record<NoteDensity, string> = {
-	'two-line': 'Two lines',
-	'full': 'Full text',
-};
 /**
  * The icon for the full-screen switch. Lucide has no separate exit glyph, so
  * the same four-corners-on/off pair says which state a tap leads to.

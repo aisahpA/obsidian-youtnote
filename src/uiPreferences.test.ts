@@ -2,7 +2,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
 	DEFAULT_UI_PREFERENCES,
 	NOTE_STYLES,
-	cycleNoteDensity,
 	cycleNoteStyle,
 	mergeUiPreferences,
 	loadUiPreferences,
@@ -15,12 +14,14 @@ describe('mergeUiPreferences', () => {
 	it('defaults an absent or unusable value', () => {
 		expect(mergeUiPreferences(undefined)).toEqual(DEFAULT_UI_PREFERENCES);
 		expect(mergeUiPreferences('nonsense')).toEqual(DEFAULT_UI_PREFERENCES);
-		expect(mergeUiPreferences({ density: 42, style: 'grid' })).toEqual(DEFAULT_UI_PREFERENCES);
+		expect(mergeUiPreferences({ style: 'grid' })).toEqual(DEFAULT_UI_PREFERENCES);
 	});
 
-	it('accepts the two densities it has', () => {
-		expect(mergeUiPreferences({ density: 'two-line' }).density).toBe('two-line');
-		expect(mergeUiPreferences({ density: 'full' }).density).toBe('full');
+	it('ignores a stored density from an older build', () => {
+		// Density is no longer a preference: a folded row is two lines, an open
+		// one is the whole note. The old key must not bring a third state back.
+		expect(mergeUiPreferences({ density: 'full', style: 'card' })).toEqual({ style: 'card' });
+		expect(mergeUiPreferences({ density: 'one-line' })).toEqual({ style: 'list' });
 	});
 
 	it('accepts each of the two list layouts', () => {
@@ -33,20 +34,7 @@ describe('mergeUiPreferences', () => {
 		// come back as a row, not fall through to the default (which may change).
 		expect(mergeUiPreferences({ style: 'timeline' }).style).toBe('list');
 		expect(mergeUiPreferences({ style: 'compact' }).style).toBe('list');
-		expect(mergeUiPreferences({ style: 'compact', density: 'full' }).density).toBe('full');
-	});
-
-	it('retires the one-line density instead of keeping an unknown value', () => {
-		// A build before the simplification wrote this; it must not reach the list.
-		expect(mergeUiPreferences({ density: 'one-line' }).density).toBe('two-line');
-		expect(mergeUiPreferences({ density: 'one-line', style: 'card' }).style).toBe('card');
-	});
-});
-
-describe('cycleNoteDensity', () => {
-	it('flips between the two densities', () => {
-		expect(cycleNoteDensity('two-line')).toBe('full');
-		expect(cycleNoteDensity('full')).toBe('two-line');
+		expect(mergeUiPreferences({ style: 'compact', density: 'full' }).style).toBe('list');
 	});
 });
 
@@ -83,8 +71,8 @@ describe('ui preference storage', () => {
 	});
 
 	it('round-trips through localStorage', () => {
-		saveUiPreferences({ density: 'full', style: 'card' });
-		expect(loadUiPreferences()).toEqual({ density: 'full', style: 'card' });
+		saveUiPreferences({ style: 'card' });
+		expect(loadUiPreferences()).toEqual({ style: 'card' });
 	});
 
 	it('falls back to the defaults for a corrupt entry', () => {

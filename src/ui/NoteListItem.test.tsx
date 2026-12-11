@@ -162,7 +162,7 @@ function makeProps(overrides: Partial<NoteListItemProps> = {}): NoteListItemProp
         note: makeNote(),
         video: TEST_VIDEO,
         isExpanded: true,
-        isActive: false,
+        isActive: true,
         isPlaying: false,
         isEditing: false,
         editingTimestampId: null,
@@ -290,8 +290,8 @@ describe('NoteListItem copy action', () => {
         expect(actionButtons(tree).map(clickHandlerName)).toEqual(['handleEditClick', 'handleCopyClick', 'handleDelete']);
     });
 
-    it('renders no action buttons when the note is collapsed', () => {
-        const { tree } = renderNoteItem({ isExpanded: false });
+    it('renders no action buttons when the row is not the lit one', () => {
+        const { tree } = renderNoteItem({ isActive: false });
         expect(actionContainers(tree)).toHaveLength(0);
     });
 
@@ -447,11 +447,40 @@ describe('NoteListItem copy action', () => {
         expect(writeText).toHaveBeenCalledWith(`[02:05](https://youtu.be/${YT_ID}?t=125)\n${body}`);
     });
 
+    it('lights the row before its menu opens, so the menu is about a named row', () => {
+        const { tree, props } = renderNoteItem({ isActive: false });
+        openContextMenu(tree);
+        expect(props.onSelect).toHaveBeenCalledWith(props.note.id, props.note.timestampSec);
+    });
+
     it('does not open the context menu while editing a timestamp', () => {
         const note = makeNote();
         const { tree } = renderNoteItem({ editingTimestampId: note.id });
 
         expect(openContextMenu(tree).preventDefault).not.toHaveBeenCalled();
         expect(menuInstances).toHaveLength(0);
+    });
+});
+describe('NoteListItem double click', () => {
+    it('opens the editor through selection, without folding or seeking the row', () => {
+        const removeAllRanges = vi.fn();
+        // The body handler clears a stray word selection; the harness window is
+        // a bare object, so the selection has to be lent to it here.
+        vi.stubGlobal('window', { setTimeout, clearTimeout, getSelection: () => ({ removeAllRanges }) });
+        const { tree, props } = renderNoteItem({ isExpanded: false });
+
+        let zone: VNodeLike | undefined;
+        walkVNodes(tree, vnode => {
+            if (typeof vnode.props?.onDoubleClick === 'function') zone = vnode;
+        });
+        expect(zone).toBeDefined();
+        (zone!.props!.onDoubleClick as (e: unknown) => void)({ target: { closest: () => null } });
+
+        // Selection is what opens the row; the open then comes with the edit.
+        // Two more gestures would make this one double click do three things.
+        expect(props.onSelect).toHaveBeenCalledWith(props.note.id, props.note.timestampSec);
+        expect(props.onStartEdit).toHaveBeenCalledWith(props.note.id, props.note.bodyMarkdown);
+        expect(props.onToggleExpand).not.toHaveBeenCalled();
+        expect(removeAllRanges).toHaveBeenCalled();
     });
 });
