@@ -5,7 +5,7 @@ import type { YouTubeIframeAdapter } from './PlayerAdapter';
 import type { PluginSettings } from './types';
 
 type AdapterStub = Pick<YouTubeIframeAdapter, 'seek' | 'play' | 'seekAndPause'>;
-type AutoplayFlags = Pick<PluginSettings, 'autoplayOnNoteSelect' | 'autoplayOnCaptionSelect'>;
+type AutoplayFlags = Pick<PluginSettings, 'autoplayOnNoteSelect'>;
 
 const makeAdapter = () => ({
     seek: vi.fn(async () => {}),
@@ -13,22 +13,20 @@ const makeAdapter = () => ({
     seekAndPause: vi.fn(async () => {}),
 });
 
-const makeSettings = (note: boolean, caption: boolean): AutoplayFlags => ({
+const makeSettings = (note: boolean): AutoplayFlags => ({
     autoplayOnNoteSelect: note,
-    autoplayOnCaptionSelect: caption,
 });
 
 describe('seekToSelection', () => {
     const cases = ([true, false] as const).flatMap(note =>
-        ([true, false] as const).flatMap(caption =>
-            (['note', 'caption'] as const).map(selection => ({ note, caption, selection }))));
+        (['note', 'caption'] as const).map(selection => ({ note, selection })));
 
     it.each(cases)(
-        '$selection with note=$note caption=$caption',
-        async ({ note, caption, selection }) => {
+        '$selection with autoplay=$note',
+        async ({ note, selection }) => {
             const adapter = makeAdapter();
-            await seekToSelection(adapter, 42, selection, makeSettings(note, caption));
-            const autoplay = selection === 'caption' ? caption : note;
+            await seekToSelection(adapter, 42, selection, makeSettings(note));
+            const autoplay = note;
             if (autoplay) {
                 expect(adapter.seek).toHaveBeenCalledTimes(1);
                 expect(adapter.seek).toHaveBeenCalledWith(42);
@@ -50,7 +48,7 @@ describe('seekToSelection', () => {
             play: vi.fn(async () => {}),
             seekAndPause: vi.fn(async () => {}),
         };
-        const pending = seekToSelection(adapter, 7, 'note', makeSettings(true, false));
+        const pending = seekToSelection(adapter, 7, 'note', makeSettings(true));
         await Promise.resolve();
         expect(adapter.seek).toHaveBeenCalledTimes(1);
         expect(adapter.play).not.toHaveBeenCalled();
@@ -63,7 +61,7 @@ describe('seekToSelection', () => {
         // A click on a timestamp while the video runs names a moment; stopping
         // the video is not part of that instruction.
         const adapter = makeAdapter();
-        await seekToSelection(adapter, 42, 'note', makeSettings(false, false), true);
+        await seekToSelection(adapter, 42, 'note', makeSettings(false), true);
         expect(adapter.seek).toHaveBeenCalledWith(42);
         expect(adapter.play).toHaveBeenCalledTimes(1);
         expect(adapter.seekAndPause).not.toHaveBeenCalled();
@@ -71,20 +69,20 @@ describe('seekToSelection', () => {
 
     it('still honours the autoplay setting when the video was paused', async () => {
         const adapter = makeAdapter();
-        await seekToSelection(adapter, 42, 'note', makeSettings(true, false), false);
+        await seekToSelection(adapter, 42, 'note', makeSettings(true), false);
         expect(adapter.play).toHaveBeenCalledTimes(1);
         expect(adapter.seekAndPause).not.toHaveBeenCalled();
     });
 
     it('does nothing without an adapter', async () => {
-        await expect(seekToSelection(null, 5, 'note', makeSettings(true, true))).resolves.toBeUndefined();
-        await expect(seekToSelection(null, 5, 'caption', makeSettings(true, true))).resolves.toBeUndefined();
+        await expect(seekToSelection(null, 5, 'note', makeSettings(true))).resolves.toBeUndefined();
+        await expect(seekToSelection(null, 5, 'caption', makeSettings(true))).resolves.toBeUndefined();
     });
 
     it('does not play and propagates when the seek fails', async () => {
         const adapter = makeAdapter();
         adapter.seek.mockRejectedValue(new Error('seek failed'));
-        await expect(seekToSelection(adapter, 9, 'caption', makeSettings(true, true)))
+        await expect(seekToSelection(adapter, 9, 'caption', makeSettings(true)))
             .rejects.toThrow('seek failed');
         expect(adapter.play).not.toHaveBeenCalled();
         expect(adapter.seekAndPause).not.toHaveBeenCalled();

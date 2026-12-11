@@ -95,7 +95,6 @@ export interface PluginSettings {
 	pinOnPhone: boolean;
 	autoplayOnNoteSelect: boolean;
 	autoplayOnVideoSelect: boolean;
-	autoplayOnCaptionSelect: boolean;
 	newLineTrigger: 'shift+enter' | 'enter';
 	openExportedFile: boolean;
 	showNoteStats: boolean;

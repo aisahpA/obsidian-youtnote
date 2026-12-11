@@ -204,7 +204,6 @@ function makeSettings(overrides: Partial<PluginSettings> = {}): PluginSettings {
         pinOnPhone: false,
         autoplayOnNoteSelect: false,
         autoplayOnVideoSelect: false,
-        autoplayOnCaptionSelect: false,
         newLineTrigger: 'shift+enter',
         openExportedFile: true,
         showNoteStats: true,

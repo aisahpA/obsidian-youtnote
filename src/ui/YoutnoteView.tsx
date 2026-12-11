@@ -921,7 +921,7 @@ export const YoutubePluginView: React.FC<YoutubePluginViewProps> = ({
         keepPlaying = false,
     ) => {
         await seekToSelection(playerAdapterRef.current, timestampSec, selection, settings, keepPlaying);
-    }, [settings.autoplayOnNoteSelect, settings.autoplayOnCaptionSelect]);
+    }, [settings.autoplayOnNoteSelect]);
 
     const handleVideoSelect = useCallback((id: VideoId) => {
         if (id === activeVideoId) return;

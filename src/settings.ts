@@ -10,7 +10,6 @@ import { URI_SCHEME_GUIDE_URL } from "./constants";
 export const DEFAULT_SETTINGS: PluginSettings = {
 	autoplayOnNoteSelect: false,
 	autoplayOnVideoSelect: false,
-	autoplayOnCaptionSelect: false,
 	newLineTrigger: 'shift+enter',
 	openExportedFile: true,
 	showNoteStats: true,
@@ -86,9 +85,12 @@ function mergeAISettings(raw: unknown): AISettings {
 export function mergePluginSettings(raw: unknown): PluginSettings {
 	const source = isRecord(raw) ? raw : {};
 	const merged = Object.assign({}, DEFAULT_SETTINGS, source);
-	merged.autoplayOnCaptionSelect = typeof source.autoplayOnCaptionSelect === 'boolean'
-		? source.autoplayOnCaptionSelect
-		: source.autoplayOnNoteSelect === true;
+	// One switch covers every "jump to a timestamp" gesture. A file saved by an
+	// older version may still carry the separate caption flag; either flag being
+	// on keeps the merged switch on.
+	merged.autoplayOnNoteSelect = source.autoplayOnNoteSelect === true
+		|| source.autoplayOnCaptionSelect === true;
+	delete (merged as unknown as Record<string, unknown>).autoplayOnCaptionSelect;
 	merged.autoplayOnVideoSelect = source.autoplayOnVideoSelect === true;
 	merged.rememberPlaybackPosition = source.rememberPlaybackPosition === true;
 	merged.ai = mergeAISettings(source.ai);
@@ -148,7 +150,7 @@ export async function refreshAIModelList(
 
 type ToggleKey = keyof Pick<
 	PluginSettings,
-	'pinOnPhone' | 'autoplayOnNoteSelect' | 'autoplayOnVideoSelect' | 'autoplayOnCaptionSelect' | 'openExportedFile' | 'showNoteStats' | 'autoScrollTranscript' | 'switchToNotesAfterTranscriptNote' | 'rememberPlaybackPosition' | 'uriSchemeEnabled'
+	'pinOnPhone' | 'autoplayOnNoteSelect' | 'autoplayOnVideoSelect' | 'openExportedFile' | 'showNoteStats' | 'autoScrollTranscript' | 'switchToNotesAfterTranscriptNote' | 'rememberPlaybackPosition' | 'uriSchemeEnabled'
 >;
 
 type Desc = string | (() => string | DocumentFragment);
@@ -219,8 +221,8 @@ const SETTING_DEFINITIONS: SettingGroupDef[] = [
 		items: [
 			{
 				kind: 'toggle',
-				name: 'Autoplay on note select',
-				desc: 'Automatically play the video when clicking on a note timestamp.',
+				name: 'Autoplay when jumping to a timestamp',
+				desc: 'Start playing when you click a note or transcript timestamp while the video is paused.',
 				key: 'autoplayOnNoteSelect',
 			},
 			{
@@ -228,12 +230,6 @@ const SETTING_DEFINITIONS: SettingGroupDef[] = [
 				name: 'Autoplay on video select',
 				desc: 'Automatically play the video when selecting it from the video list. Adding a video does not start playback.',
 				key: 'autoplayOnVideoSelect',
-			},
-			{
-				kind: 'toggle',
-				name: 'Autoplay on caption select',
-				desc: 'Automatically play the video when clicking on a transcript caption timestamp.',
-				key: 'autoplayOnCaptionSelect',
 			},
 			{
 				kind: 'toggle',

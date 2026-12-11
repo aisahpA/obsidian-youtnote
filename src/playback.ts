@@ -38,11 +38,11 @@ export async function seekToSelection(
     adapter: Pick<YouTubeIframeAdapter, 'seek' | 'play' | 'seekAndPause'> | null,
     timestampSec: number,
     selection: 'note' | 'caption',
-    settings: Pick<PluginSettings, 'autoplayOnNoteSelect' | 'autoplayOnCaptionSelect'>,
+    settings: Pick<PluginSettings, 'autoplayOnNoteSelect'>,
     keepPlaying = false,
 ): Promise<void> {
     if (!adapter) return;
-    const autoplay = selection === 'caption' ? settings.autoplayOnCaptionSelect : settings.autoplayOnNoteSelect;
+    const autoplay = settings.autoplayOnNoteSelect;
     if (keepPlaying || autoplay) {
         await adapter.seek(timestampSec);
         await adapter.play();

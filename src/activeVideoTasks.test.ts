@@ -297,7 +297,6 @@ describe('YoutnotePlugin AI task workflow', () => {
             pinOnPhone: false,
             autoplayOnNoteSelect: false,
             autoplayOnVideoSelect: false,
-            autoplayOnCaptionSelect: false,
             newLineTrigger: 'shift+enter',
             openExportedFile: true,
             showNoteStats: true,

@@ -103,9 +103,8 @@ Youtnote stores videos, notes, and transcripts in plain Markdown files using ver
 ## Settings Overview
 All options live under `Settings → Youtnote`; the autoplay toggles below sit in the **Behavior** section:
 - **Pin video on phone**: Keep the iframe sticky while scrolling on mobile.
-- **Autoplay on note select**: Choose whether seeking to a note timestamp should immediately play.
-- **Autoplay on caption select**: Choose whether clicking a transcript caption timestamp should immediately play. This is independent of the note setting; both are off by default on new installs, and an existing saved note autoplay preference is used to initialize the caption toggle once.
-- **Persist expanded state**: Remember which notes were expanded when coming back to the video.
+- **Autoplay when jumping to a timestamp**: Start playing when you click a note or transcript timestamp while the video is paused. Off by default; a file saved with either older autoplay flag on keeps it on.
+- **Autoplay on video select**: Choose whether switching videos in the list starts playback. Adding a video never starts playback.
 - **New line trigger**: Decide whether `Enter` or `Shift+Enter` inserts a newline vs. saves.
 - **Open exported file**: Automatically open the generated Markdown file in a new tab.
 - **Show note statistics**: Display total word/character counts in the note list header.
