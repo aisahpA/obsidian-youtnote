@@ -104,6 +104,32 @@ curl -sI https://github.com/aisahpA/obsidian-youtnote/releases/download/2.1.1-de
 3. 新功能：Add video 里粘贴播放列表 URL、粘贴多行 URL。
 4. iOS 上打开：不应出现 Error 153，也不应 5 秒后降级（降级表现是 seek 变卡、暂停按钮无效）。
 
+## H. 排障记录（2026-12-12 首次发布实测）
+
+1. **tag 推了但工作流不跑**：前两次 `git push origin 2.1.1-dev.1` 后 30 秒内 `actions/runs` 计数为 0（同一 tag 用临时探针验证过过滤器本身没问题）。删掉 tag 重推一次即触发。排查命令：
+
+   ```bash
+   gh api "repos/aisahpA/obsidian-youtnote/actions/workflows/450624644/runs" --jq '.total_count'
+   ```
+
+2. **工作流失败在 `Finalizing release: already_exists`**：如果先手动 `gh release create` 过同一 tag，工作流会先建 draft、再发布时撞车。修法是把该 tag 的**所有** release（含 draft）按 id 删干净再重推 tag：
+
+   ```bash
+   gh api "repos/aisahpA/obsidian-youtnote/releases?per_page=20" \
+     --jq '.[] | select(.tag_name=="2.1.1-dev.1") | .id' \
+     | xargs -n1 -I{} gh api -X DELETE "repos/aisahpA/obsidian-youtnote/releases/{}"
+   ```
+
+3. **release 正文是自动生成的**：workflow 用 `generate_release_notes: true`，正文只是提交列表。想要人工文案就发布后再覆盖：
+
+   ```bash
+   gh release edit 2.1.1-dev.1 --repo aisahpA/obsidian-youtnote --notes-file <文件>
+   ```
+
+4. **本机看日志**：`gh run view --log-failed` 会因 `~/.cache/gh` 不可写而失败，加环境变量绕过：`XDG_CACHE_HOME=/tmp/ghcache gh run view <run-id> --log-failed`。
+
+5. 本次结果：release `2.1.1-dev.1`（prerelease，3 个 asset），Pages 壳页返回 200。
+
 ## G. 回滚
 
 ```bash
