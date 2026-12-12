@@ -1902,6 +1902,10 @@ describe('phone full screen toggle', () => {
     const TOOL_ROW_CLASS = 'youtnote-plugin__note-tool-row';
     const FULLSCREEN_BTN = 'youtnote-plugin__fullscreen-btn';
     const CONTAINER = 'youtnote-plugin__plugin-container';
+    const STICKY_CONTAINER = 'youtnote-plugin__iframe-sticky';
+    const PLAYER_CARD = 'youtnote-plugin__player-card';
+    const SEARCH_FOLDED = 'youtnote-plugin__player-card--search-folded';
+    const SEARCH_INPUT = 'youtnote-plugin__note-search-input';
     const FULLSCREEN_CONTAINER = 'youtnote-plugin__mobile-fullscreen';
     const KEY = 'youtnote-plugin__mobile-fullscreen';
 
@@ -1925,7 +1929,7 @@ describe('phone full screen toggle', () => {
         return fullscreenButton(tree)?.props ?? {};
     }
 
-    it('is offered only on a phone with the video pinned', () => {
+    it('is offered on a phone, pinned or not', () => {
         const { props } = makeProps({ settings: { pinOnPhone: true } });
         expect(fullscreenButton(renderView(props))).toBeUndefined();
 
@@ -1936,7 +1940,76 @@ describe('phone full screen toggle', () => {
         resetTestState();
         Platform.isMobile = true;
         const unpinned = makeProps({ settings: { pinOnPhone: false } });
-        expect(fullscreenButton(renderView(unpinned.props))).toBeUndefined();
+        expect(fullscreenButton(renderView(unpinned.props))).toBeDefined();
+    });
+
+    it('pins the layout for the mode even where the phone has it unpinned', () => {
+        Platform.isMobile = true;
+        const { props } = makeProps({ settings: { pinOnPhone: false } });
+        const tree = renderView(props);
+        expect(containerClass(tree)).not.toContain(STICKY_CONTAINER);
+
+        tap(tree);
+
+        const after = renderView(props);
+        expect(containerClass(after)).toContain(STICKY_CONTAINER);
+        expect(containerClass(after)).toContain(FULLSCREEN_CONTAINER);
+
+        tap(after);
+
+        expect(containerClass(renderView(props))).not.toContain(STICKY_CONTAINER);
+    });
+
+    it('carries the tool row into the player card while the mode is on', () => {
+        Platform.isMobile = true;
+        const { props } = makeProps({ settings: { pinOnPhone: false } });
+        const tree = renderView(props);
+        // Unpinned: the card holds the player alone, the notes pane keeps the row.
+        const [cardBefore] = collectByClass(tree, PLAYER_CARD);
+        expect(collectByClass(cardBefore, TOOL_ROW_CLASS)).toHaveLength(0);
+
+        tap(tree);
+
+        const after = renderView(props);
+        const [card] = collectByClass(after, PLAYER_CARD);
+        expect(collectByClass(card, TOOL_ROW_CLASS)).toHaveLength(1);
+        // One row, in the card: the notes pane copy must not come back too.
+        expect(collectByClass(after, TOOL_ROW_CLASS)).toHaveLength(1);
+    });
+
+    it('leaves the chrome alone for a remembered mode with no video open', () => {
+        Platform.isMobile = true;
+        memoryStorage.setItem(KEY, 'true');
+        const { props } = makeProps({ settings: { pinOnPhone: false }, activeVideoId: null });
+        const tree = renderView(props);
+        // Nothing to bring the chrome back, so it must never be hidden.
+        expect(fullscreenButton(tree)).toBeUndefined();
+        expect(containerClass(tree)).not.toContain(FULLSCREEN_CONTAINER);
+    });
+
+    it('folds the video for search in the mode, as the pinned layout does', () => {
+        vi.stubGlobal('requestAnimationFrame', () => 0);
+        Platform.isMobile = true;
+        const { props } = makeProps({
+            settings: { pinOnPhone: false },
+            notes: [makeNote({})],
+        });
+        const tree = renderView(props);
+        tap(tree);
+
+        const withMode = renderView(props);
+        const [card] = collectByClass(withMode, PLAYER_CARD);
+        expect((card.props?.className as string)).not.toContain(SEARCH_FOLDED);
+
+        const [input] = collectByClass(withMode, SEARCH_INPUT);
+        expect(input).toBeDefined();
+        const onFocus = (input.props!.onfocusin ?? input.props!.onFocus ?? input.props!.onFocusIn) as () => void;
+        expect(onFocus).toBeTypeOf('function');
+        onFocus();
+
+        const after = renderView(props);
+        const [folded] = collectByClass(after, PLAYER_CARD);
+        expect((folded.props?.className as string)).toContain(SEARCH_FOLDED);
     });
 
     it('sits at the end of the pinned tool row', () => {

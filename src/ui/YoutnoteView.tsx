@@ -481,17 +481,26 @@ export const YoutubePluginView: React.FC<YoutubePluginViewProps> = ({
 
     const isMobile = Platform.isMobile;
     const isStickyEnabled = isMobile && settings.pinOnPhone;
-    const isSearchMode = isMobile && isStickyEnabled && isMobileSearchActive;
 
     /**
-     * Our own full screen for the pinned layout. Obsidian's auto full screen
-     * cannot hold this: its nav bar slides back in on the first scroll and its
-     * title row sits over the video. Tied to the pinned layout because that is
-     * what the mode is for — a video at the top and nothing else.
+     * Our own full screen. Obsidian's auto full screen cannot hold this: its
+     * nav bar slides back in on the first scroll and its title row sits over
+     * the video. Offered wherever the tool row is, with or without the pinned
+     * layout: the unpinned layout still gives way to a video at the top, it
+     * just does not stay there on its own.
      */
     const [isMobileFullscreen, setIsMobileFullscreen] = useState<boolean>(() => loadMobileFullscreen());
-    const showFullscreenToggle = isMobile && isStickyEnabled;
-    const isFullscreenActive = showFullscreenToggle && isMobileFullscreen;
+    const showFullscreenToggle = isMobile;
+    // A remembered full screen means nothing without a video on screen: with
+    // no button left there would be no way back to the chrome.
+    const isFullscreenActive = showFullscreenToggle && isMobileFullscreen && activeVideoId !== null && !showTranscript;
+    /**
+     * The layout the full screen needs: the player held in place while the
+     * notes scroll. The setting gives it all the time; the full screen on an
+     * unpinned phone gives it for as long as it is on.
+     */
+    const isPinnedLayout = isStickyEnabled || isFullscreenActive;
+    const isSearchMode = isMobile && isPinnedLayout && isMobileSearchActive;
 
     // Pinned without full screen, or leaving full screen by any route (the
     // toggle, the setting turning off, the view unmounting): give the chrome
@@ -1075,7 +1084,7 @@ export const YoutubePluginView: React.FC<YoutubePluginViewProps> = ({
         // With the player pinned the editor's card is sticky, so it can sit in
         // the viewport while its top half is behind the player; leaving the
         // editor is where the list actually goes to the new note.
-        if (Platform.isMobile && settings.pinOnPhone) revealAfterEditRef.current = newNoteId;
+        if (isPinnedLayout) revealAfterEditRef.current = newNoteId;
         setEditingNoteId(newNoteId);
         setEditNoteBody('');
     };
@@ -1107,7 +1116,7 @@ export const YoutubePluginView: React.FC<YoutubePluginViewProps> = ({
 
         // The new note is the row now; the one open before gives way
         setCurrentNoteId(newNoteId);
-        if (Platform.isMobile && settings.pinOnPhone) revealAfterEditRef.current = newNoteId;
+        if (isPinnedLayout) revealAfterEditRef.current = newNoteId;
         setEditingNoteId(newNoteId);
         setEditNoteBody('');
     };
@@ -1586,13 +1595,13 @@ export const YoutubePluginView: React.FC<YoutubePluginViewProps> = ({
         }
         const containerRect = container.getBoundingClientRect();
         const headerRect = header.getBoundingClientRect();
-        const stickyObstruction = settings.pinOnPhone
+        const stickyObstruction = isPinnedLayout
             ? container.querySelector('.youtnote-plugin__player-container')?.getBoundingClientRect().height ?? 0
             : 0;
         setShowTranscriptScrollTop(
             container.scrollTop > 0 && headerRect.bottom < containerRect.top + stickyObstruction
         );
-    }, [isMobile, showTranscript, hasTranscript, filteredTranscript.length, isFetchingTranscript, settings.pinOnPhone]);
+    }, [isMobile, showTranscript, hasTranscript, filteredTranscript.length, isFetchingTranscript, isPinnedLayout]);
 
     useEffect(() => {
         updateTranscriptScrollTopVisibility();
@@ -1614,13 +1623,13 @@ export const YoutubePluginView: React.FC<YoutubePluginViewProps> = ({
         }
         const containerRect = container.getBoundingClientRect();
         const headerRect = header.getBoundingClientRect();
-        const stickyObstruction = settings.pinOnPhone
+        const stickyObstruction = isPinnedLayout
             ? container.querySelector('.youtnote-plugin__player-container')?.getBoundingClientRect().height ?? 0
             : 0;
         const top = Math.max(0, container.scrollTop + headerRect.top - containerRect.top - stickyObstruction - 20);
         container.scrollTo({ top, behavior: 'instant' });
         setShowTranscriptScrollTop(false);
-    }, [handleTranscriptManualScroll, settings.pinOnPhone, transcriptScrollTopButton.acceptClick]);
+    }, [handleTranscriptManualScroll, isPinnedLayout, transcriptScrollTopButton.acceptClick]);
 
     const handleSyncTranscriptPlayback = useCallback(async () => {
         let index = activeTranscriptIndex;
@@ -1715,7 +1724,7 @@ export const YoutubePluginView: React.FC<YoutubePluginViewProps> = ({
                                         value={searchQuery}
                                         onChange={(e) => setSearchQuery(e.target.value)}
                                         onFocus={() => {
-                                            if (!isMobile || !isStickyEnabled) return;
+                                            if (!isMobile || !isPinnedLayout) return;
                                             setIsMobileSearchActive(true);
                                             const list = searchListRef.current;
                                             searchStartScrollRef.current = list?.scrollTop ?? 0;
@@ -1861,10 +1870,10 @@ export const YoutubePluginView: React.FC<YoutubePluginViewProps> = ({
             // the video. Pinned: the row rides inside the card, so the video and
             // the row are one sticky element. Not pinned: the row stays in the
             // notes pane, right above the list, where it belongs.
-            'youtnote-plugin__player-card--with-notes-tools': isMobile && isStickyEnabled && notesToolRow !== null,
+            'youtnote-plugin__player-card--with-notes-tools': isMobile && isPinnedLayout && notesToolRow !== null,
             // On a phone the search field trades the video for the results:
             // the pinned strip plus the keyboard left a sliver of list.
-            'youtnote-plugin__player-card--search-folded': isMobile && isStickyEnabled && isMobileSearchActive,
+            'youtnote-plugin__player-card--search-folded': isMobile && isPinnedLayout && isMobileSearchActive,
         })}>
             <div className="youtnote-plugin__player-container">
             <iframe
@@ -1889,7 +1898,7 @@ export const YoutubePluginView: React.FC<YoutubePluginViewProps> = ({
             </div>
             {/* Inside the card, after the video: one sticky element carries
                 both, so the pair can never drift apart. */}
-            {isMobile && isStickyEnabled && notesToolRow}
+            {isMobile && isPinnedLayout && notesToolRow}
         </div>
     );
 
@@ -1917,7 +1926,7 @@ export const YoutubePluginView: React.FC<YoutubePluginViewProps> = ({
                 ref={containerRef}
                 onScroll={updateTranscriptScrollTopVisibility}
                 className={classNames('youtnote-plugin__plugin-container', {
-                    'youtnote-plugin__iframe-sticky': isStickyEnabled,
+                    'youtnote-plugin__iframe-sticky': isPinnedLayout,
                     'youtnote-plugin__is-resizing': isResizing,
                     'youtnote-plugin__disabled': !isPlayerReady,
                     // While a note is being edited the player shrinks to a strip
@@ -2130,7 +2139,7 @@ export const YoutubePluginView: React.FC<YoutubePluginViewProps> = ({
                     it scroll away, so what stays on screen is just the search
                     box and its two controls. */}
                 <div className="youtnote-plugin__note-tool-row-band">
-                    {isMobile && isStickyEnabled ? null : notesToolRow}
+                    {isMobile && isPinnedLayout ? null : notesToolRow}
                     {activeVideoId && showTranscript && hasTranscript && (
                         <div className="youtnote-plugin__note-tool-row">
                             <div className="youtnote-plugin__note-search-container">
