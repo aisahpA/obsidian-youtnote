@@ -17,6 +17,9 @@
 
 Take timestamped Markdown notes with live preview editing across multiple embedded YouTube videos, all inside a single Obsidian note. Download video transcripts and use **AI** to generate timestamped notes. Then, if you want, export everything back to clean Markdown. **Youtnote** keeps the video player and your research notes in lockstep so you never lose the context of what you were watching. Works on desktop and mobile.
 
+> [!NOTE]
+> **This is a fork of [khaldevmedia/obsidian-youtnote](https://github.com/khaldevmedia/obsidian-youtnote).** It carries work that hasn't been merged upstream yet (branch `dev`, current version **`2.1.1-dev.1`**) and is distributed through GitHub Releases for BRAT users — see [Installation](#installation). The upstream project remains the stable, community-published version.
+
 ## Screenshots
 
 #### Add videos by URL and add timestamped notes to them.
@@ -37,21 +40,15 @@ Take timestamped Markdown notes with live preview editing across multiple embedd
 ![UI overview](docs/images/demo-03.gif)
 
 
-## Known issue: Error 153 on iOS and iPadOS
+## iOS and iPadOS playback
 
-> [!IMPORTANT]
-> **Error 153 on iOS and iPadOS**
->
-> The **Youtnote plugin** has a known issue on **iOS** and **iPadOS** that causes the YouTube player to fail to load and display **Error 153**.
->
-> **Please** don't open a GitHub issue for this.
->
-> The issue is **not a bug** in the plugin's code. The root cause is **missing or invalid HTTP `Referer` headers** in the YouTube API request that the plugin sends, due to a long-standing bug in WKWebView (the web renderer used by the Obsidian app on iOS and iPadOS).
->
-> **Other plugins** that do not have this issue on iOS and iPadOS most likely rely on Obsidian's embedding workaround, which does not provide access via the YouTube API to video controls (play, pause, seek) or the current playback time, features Youtnote requires.
+On iOS and iPadOS, WKWebView drops the HTTP `Referer` header, so the YouTube IFrame API fails with **Error 153**.
 
-### Read more
-For more details on this issue, please **[read here](docs/error-153-ios.md)**.
+This fork works around it with a small **self-hosted player shell** (`docs/ios-player-shell.html`): YouTube is loaded inside that page, and the plugin talks to it over `postMessage`, which keeps play, pause, seek, and the current playback time working.
+
+If the shell can't be reached within 5 seconds (offline, domain blocked, GitHub Pages unreachable), the plugin degrades to Obsidian's built-in embed. Playback still works, but the plugin has no API access: **pause and seeking are unavailable** (seeking falls back to reloading the iframe), and the playback head shows a cached position instead of tracking live playback.
+
+The shell is pinned at `https://aisahpa.github.io/obsidian-youtnote/ios-player-shell.html`. The upstream build still has the raw Error 153 problem, so this section only describes the fork build. Technical background: [docs/error-153-ios.md](docs/error-153-ios.md).
 
 ## Features
 - **Multi-video timeline**: Track any number of YouTube videos inside the same file, reorder them with drag & drop, and jump between them instantly.
@@ -67,19 +64,36 @@ For more details on this issue, please **[read here](docs/error-153-ios.md)**.
 - **URI scheme**: Let external tools (scripts, browser bookmarks, automation) add videos and notes to youtnotes in your vault via `obsidian://youtnote` URIs. Disabled by default. See the [URI Scheme Guide](docs/uri-scheme-guide.md).
 - **Video transcripts**: Fetch a video's YouTube captions into the youtnote (pick the caption track when several exist), browse them alongside the player, click a timestamp to seek, copy captions, edit caption text, and create notes directly from any caption. Each caption is stored on a plain, greppable line containing an HTML-comment timestamp and duration marker (`<!-- t=M:SS.mmm d=N -->`) followed by the caption text.
 - **AI-generated notes**: Optionally generate timestamped notes from a video's transcript using OpenAI, Anthropic, Google (Gemini), or a custom OpenAI-compatible endpoint. Configured API keys are stored in Obsidian Keychain (SecretStorage), not plugin data so they won't sync with your vault for security.
+- **Cards or list layout**: Shrink the note list to a compact list when a video has many notes, or keep the full cards. The choice is remembered per device.
+- **Copy notes as Markdown**: Right-click a note to edit it, copy it as Markdown (with a link back to the video or the exact timestamp), or delete it.
+- **Mobile fullscreen**: Hide the note's title bar and navigation so long note stacks get the whole screen.
+- **Playing vs. selected**: The playback head marks what is actually playing and follows the video, while the selected video stays selected until you pick another.
 
 
 ## Installation
-1. **Community Plugins (recommended once published)**
-   - In Obsidian, go to `Settings → Community Plugins → Browse → search for "Youtnote" → Install → Enable`.
-   - Or from the [Obsidian community plugin](https://community.obsidian.md/plugins/youtnote) platform.
-2. **BRAT (to test pre-releases from the `develop` branch)**
-   - Install the [BRAT plugin](https://community.obsidian.md/plugins/obsidian42-brat).
-   - Add this repo URL to BRAT and pull the build you want to test.
-3. **Manual install (also helpfull to test pre-releases from the `develop` branch without using BRAT)**
-   - Download the release from the GitHub [Releases page](https://github.com/khaldevmedia/obsidian-youtnote/releases).
-   - Copy `main.js`, `manifest.json`, and `styles.css` for the **Assets** lsit into your vault's `.obsidian/plugins/youtnote/` folder.
-   - Reload Obsidian (`Ctrl/Cmd + R`) and enable the plugin.
+
+### This fork (BRAT)
+
+1. Install and enable the [BRAT](https://community.obsidian.md/plugins/obsidian42-brat) plugin.
+2. Run `BRAT: Add a beta plugin for testing` and enter `aisahpA/obsidian-youtnote`.
+3. BRAT installs the highest release, pre-releases included — you should see **`2.1.1-dev.1`**.
+
+BRAT only writes `main.js`, `manifest.json`, and `styles.css`, so your existing settings are kept. **Don't uninstall the official version first** — this build uses the same plugin id (`youtnote`), so the files are simply replaced.
+
+> [!WARNING]
+> Don't use Obsidian's "Update all" while this build is installed. The community updater looks the plugin up by id and would replace it with the upstream version.
+
+### Upstream community version
+
+- `Settings → Community Plugins → Browse`, search for "Youtnote", then install and enable it — or install from the [community plugin page](https://community.obsidian.md/plugins/youtnote).
+
+### Manual install
+
+1. Download `main.js`, `manifest.json`, and `styles.css` from the [fork's Releases page](https://github.com/aisahpA/obsidian-youtnote/releases).
+2. Copy all three into `<vault>/.obsidian/plugins/youtnote/`, replacing the existing files.
+3. Reload Obsidian (`Ctrl/Cmd + R`).
+
+To go back to the upstream build, remove the plugin folder and install it again from the community list. Your Youtnote settings live in that folder and will be **lost**; your notes are untouched.
 
 ## Usage
 1. **Create a Youtnote file** via the ribbon icon or the `New youtnote` command. A file with `youtnote: true` frontmatter opens in the custom view.
@@ -95,6 +109,9 @@ For more details on this issue, please **[read here](docs/error-153-ios.md)**.
 9. **Fetch the transcript** with the captions icon in the notes header. In the transcript view, click a timestamp to seek, hover a caption to copy it, edit its text, or turn it into a note. Use the search bar to filter captions and the re-fetch icon to reload them from YouTube. The caption at the current playback position is highlighted, and optional auto-scroll keeps it centered as the video plays — if you scroll away manually, use the sync button to jump back to the current caption.
 10. **Generate notes with AI** using the bot button in the notes or transcript header (requires AI to be enabled in settings). All dialog fields are optional: add custom instructions, limit the maximum number of notes, and choose whether to add to or replace existing notes. While generating, a status row with a Cancel button lets you abort the request.
 11. **Export** single-video or full-note markdown via the header buttons.
+12. **Switch layouts** with the layout button in the notes header: cards for reading, list for scanning many notes. Each device remembers its own choice.
+13. **Right-click any note** for **Edit**, **Copy as Markdown**, or **Delete**.
+14. **Go fullscreen on mobile** with the fullscreen button to reclaim the title bar and navigation space.
 
 ## Storage format
 
@@ -112,6 +129,8 @@ All options live under `Settings → Youtnote`; the autoplay toggles below sit i
 - **Switch to notes after creating a note from transcript**: Return to the note list and select the newly created note.
 - **Enable AI-generated notes**: Turn on AI features and pick a provider (OpenAI, Anthropic, Google Gemini, or a custom OpenAI-compatible endpoint), then choose its Keychain secret, model, and request timeout. Disabled by default.
 - **Enable uri scheme**: Let external tools add videos and notes via `obsidian://youtnote` URIs. Disabled by default. See the [URI Scheme Guide](docs/uri-scheme-guide.md).
+
+Note layout and mobile fullscreen are view controls in the notes header, not settings; each device remembers its own choice.
 
 ## Exporting Notes
 - **Single video export**: each video gets its own Markdown file (with timestamps preserved) using the `Export` button beside the note counter.
@@ -151,6 +170,8 @@ Youtnote is a passion project maintained in spare hours. If it helps your resear
 - 💼 [GitHub Sponsors](https://github.com/sponsors/khaldevmedia)
 
 Every donation goes toward maintenance time, new features, and better documentation. Thank you!
+
+These links point to the upstream author ([khaldevmedia](https://github.com/khaldevmedia)). This build is a fork; donations don't reach the fork maintainer.
 
 
 ---
