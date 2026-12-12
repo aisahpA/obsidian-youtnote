@@ -2890,10 +2890,12 @@ body:has(.workspace-leaf.mod-active .workspace-leaf-content.youtnote-plugin__mob
     background-color: var(--background-modifier-hover);
 }
 
-/* The five controls are fixed width, so the search field is what gives: it was
-   overflowing the row by a hair and squeezing the new button into a purple
-   sliver. Reclaiming the field's right margin (it already has internal padding
-   for the clear button) buys the room back without shrinking any target. */
+/* The controls are fixed width, so the search field is what gives: it was
+   overflowing the row by a hair and squeezing the full-screen button into a
+   purple sliver. Reclaiming the field's right margin (it already has internal
+   padding for the clear button) buys the room back without shrinking any
+   target. While searching, the row narrows to the controls that read the
+   results (see the component), so the field still has the room it has here. */
 .is-phone .youtnote-plugin__note-tool-row .youtnote-plugin__note-search-container {
     margin-right: 0;
 }

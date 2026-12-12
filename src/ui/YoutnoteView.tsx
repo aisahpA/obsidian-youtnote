@@ -244,7 +244,6 @@ export const YoutubePluginView: React.FC<YoutubePluginViewProps> = ({
     const adapterIframeRef = useRef<HTMLIFrameElement | null>(null);
     const videoListRef = useRef<HTMLDivElement>(null);
     const transcriptListRef = useRef<HTMLDivElement>(null);
-    const transcriptSyncButtonRef = useRef<HTMLButtonElement>(null);
     const exportButtonRef = useRef<HTMLButtonElement>(null);
     const exportAllButtonRef = useRef<HTMLButtonElement>(null);
     const mergeNotesButtonRef = useRef<HTMLButtonElement>(null);
@@ -472,7 +471,6 @@ export const YoutubePluginView: React.FC<YoutubePluginViewProps> = ({
     }, [scrollNoteUnderStrip]);
     const transcriptHeaderRef = useRef<HTMLDivElement>(null);
     const transcriptScrollTopButton = useTranscriptFloatingButton('chevron-up');
-    const transcriptSyncFloatingButton = useTranscriptFloatingButton('locate-fixed');
     const [showTranscriptScrollTop, setShowTranscriptScrollTop] = useState(false);
     const [leftPaneWidth, setLeftPaneWidth] = useState<number>(50);
     const leftPaneWidthRef = useRef(leftPaneWidth);
@@ -500,7 +498,11 @@ export const YoutubePluginView: React.FC<YoutubePluginViewProps> = ({
     const showFullscreenToggle = isMobile;
     // A remembered full screen means nothing without a video on screen: with
     // no button left there would be no way back to the chrome.
-    const isFullscreenActive = showFullscreenToggle && isMobileFullscreen && activeVideoId !== null && !showTranscript;
+    // The transcript view is a page like any other: the toggle lives in its
+    // pinned row too, so the mode has to cover it. No `!showTranscript` here —
+    // leaving the page must not silently drop the chrome or the button that
+    // brings it back would be gone with it.
+    const isFullscreenActive = showFullscreenToggle && isMobileFullscreen && activeVideoId !== null;
     /**
      * The layout the full screen needs: the player held in place while the
      * notes scroll. The setting gives it all the time; the full screen on an
@@ -617,10 +619,7 @@ export const YoutubePluginView: React.FC<YoutubePluginViewProps> = ({
         if (addGeneralNoteButtonRef.current) {
             setIcon(addGeneralNoteButtonRef.current, 'file-plus');
         }
-        if (transcriptSyncButtonRef.current) {
-            setIcon(transcriptSyncButtonRef.current, 'locate-fixed');
-        }
-    }, [activeVideoId, activeVideoNotes.length, activeVideoTimestampedNotes.length, videos.length, notes.length, hasGeneralNote, showTranscript, hasTranscript]);
+    }, [activeVideoId, activeVideoNotes.length, activeVideoTimestampedNotes.length, videos.length, notes.length, hasGeneralNote, showTranscript, hasTranscript, isPinnedLayout]);
 
     useEffect(() => {
         if (!readOnly && videoListRef.current) {
@@ -1692,11 +1691,6 @@ export const YoutubePluginView: React.FC<YoutubePluginViewProps> = ({
         setCaptionCenterRequest(index);
     }, [activeTranscript, activeTranscriptIndex]);
 
-    const handleTranscriptFloatingSync = useCallback((event: React.MouseEvent<HTMLButtonElement>) => {
-        if (!transcriptSyncFloatingButton.acceptClick(event)) return;
-        void handleSyncTranscriptPlayback();
-    }, [handleSyncTranscriptPlayback, transcriptSyncFloatingButton.acceptClick]);
-
     // Resize handlers
     const handleMouseDown = (e: React.MouseEvent) => {
         e.preventDefault();
@@ -1750,6 +1744,42 @@ export const YoutubePluginView: React.FC<YoutubePluginViewProps> = ({
             onClick={handleGenerateAINotes}
             disabled={readOnly || isFetchingTranscript}
             aria-label="Generate notes with AI"
+        />
+    );
+
+    // Shared by both tool rows: the notes row already carried it, and the
+    // transcript row takes the same control so the video can be given the
+    // screen from captions without going back to the notes page.
+    const fullscreenButton = showFullscreenToggle ? (
+        <button
+            ref={(el) => {
+                if (el) {
+                    el.empty();
+                    setIcon(el, isMobileFullscreen ? FULLSCREEN_ICONS.exit : FULLSCREEN_ICONS.enter);
+                }
+            }}
+            className={classNames('youtnote-plugin__note-tool-btn youtnote-plugin__fullscreen-btn', {
+                'is-active': isMobileFullscreen,
+            })}
+            onClick={toggleMobileFullscreen}
+            aria-label={isMobileFullscreen ? 'Exit full screen' : 'Enter full screen'}
+            aria-pressed={isMobileFullscreen}
+        />
+    ) : null;
+
+    // The view switch: notes -> transcript. On a phone it sits in the pinned
+    // row, so the two pages are one tap apart even while the list is scrolled.
+    const showTranscriptButton = (
+        <button
+            ref={(el) => {
+                if (el) {
+                    el.empty();
+                    setIcon(el, 'captions');
+                }
+            }}
+            className="youtnote-plugin__note-tool-btn youtnote-plugin__view-switch-btn"
+            onClick={() => setShowTranscript(true)}
+            aria-label="Show transcript"
         />
     );
 
@@ -1819,6 +1849,11 @@ export const YoutubePluginView: React.FC<YoutubePluginViewProps> = ({
                                     )}
                                 </div>
                             )}
+                            {/* Search mode narrows the row to the searching
+                                controls: the list and card switches stay (they
+                                change how the results are read), while adding,
+                                changing page and full screen step aside. The
+                                field and the exit keep the rest. */}
                             {/* One control for the whole list: open every visible
                                 row, then close them all. It acts on what the
                                 search left on screen, so "all" never means the
@@ -1855,7 +1890,7 @@ export const YoutubePluginView: React.FC<YoutubePluginViewProps> = ({
                                 inside the scrolling box: it was only reachable
                                 after scrolling past every note. This row sticks
                                 on a phone, so the control is always on screen. */}
-                            {!readOnly && !showTranscript && (
+                            {!isSearchMode && !readOnly && !showTranscript && (
                                 <button
                                     ref={(el) => {
                                         if (el) {
@@ -1868,6 +1903,12 @@ export const YoutubePluginView: React.FC<YoutubePluginViewProps> = ({
                                     aria-label="Add note at the current playback position"
                                 />
                             )}
+                            {/* The two pages are one switch: this is the same
+                                control as the arrow in the transcript row, only
+                                pointing the other way. Only the pinned row owns
+                                it; the band row is shared with the header, which
+                                already carries the switch everywhere else. */}
+                            {!isSearchMode && isMobile && isPinnedLayout && showTranscriptButton}
                             {/* Search mode is a mode, not a suggestion: without a
                                 visible way out it could only be left by clearing
                                 text that may never have been typed. */}
@@ -1886,26 +1927,202 @@ export const YoutubePluginView: React.FC<YoutubePluginViewProps> = ({
                                     aria-label="Exit search"
                                 />
                             )}
-                            {/* Last on the row, and the only exit from the mode:
-                                entering hides the title row and the nav bar, so
-                                this button is what brings them back. */}
-                            {showFullscreenToggle && (
-                                <button
-                                    ref={(el) => {
-                                        if (el) {
-                                            el.empty();
-                                            setIcon(el, isMobileFullscreen ? FULLSCREEN_ICONS.exit : FULLSCREEN_ICONS.enter);
-                                        }
-                                    }}
-                                    className={classNames('youtnote-plugin__note-tool-btn youtnote-plugin__fullscreen-btn', {
-                                        'is-active': isMobileFullscreen,
-                                    })}
-                                    onClick={toggleMobileFullscreen}
-                                    aria-label={isMobileFullscreen ? 'Exit full screen' : 'Enter full screen'}
-                                    aria-pressed={isMobileFullscreen}
-                                />
-                            )}
+                            {/* Last on the row. It is not part of the search
+                                mode: exiting the search brings the row back, so
+                                the search itself only needs its own exit. */}
+                            {!isSearchMode && fullscreenButton}
                         </div>
+    ) : null;
+
+    // On a phone the transcript actions follow the same rule as the notes
+    // tools: when the video is pinned the buttons and the caption search ride
+    // inside the card, so they stay on screen while the captions scroll.
+    const transcriptActionsPinned = isMobile && isPinnedLayout && showTranscript && hasTranscript;
+
+    const transcriptSearch = (
+        <div className="youtnote-plugin__note-search-container">
+            <input
+                className="youtnote-plugin__note-search-input"
+                placeholder="Search transcript..."
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                onFocus={() => {
+                    // The search is a mode even here: a phone pins the field
+                    // over the captions, and folding the video is what gives
+                    // the field and the results the screen.
+                    if (isMobile && isPinnedLayout) {
+                        setIsMobileSearchActive(true);
+                    }
+                }}
+                onKeyDown={(e) => {
+                    e.stopPropagation();
+                }}
+                aria-label="Search transcript"
+            />
+            {searchQuery && (
+                <button
+                    ref={(el) => {
+                        if (el) {
+                            el.empty();
+                            setIcon(el, 'x');
+                        }
+                    }}
+                    className="clickable-icon youtnote-plugin__note-search-clear"
+                    onClick={() => setSearchQuery('')}
+                    aria-label="Clear search"
+                />
+            )}
+        </div>
+    );
+
+    // The pages switch both ways. In the pinned row the switch is the captions
+    // glyph in both directions: it is one control, not a "back" and a "show"
+    // that happen to do the same thing. The header keeps the arrow, where it
+    // reads as "leave this page" among the other page actions.
+    const hideTranscriptButton = (
+        <button
+            ref={(el) => {
+                if (el) {
+                    el.empty();
+                    setIcon(el, 'captions');
+                }
+            }}
+            className="youtnote-plugin__note-tool-btn youtnote-plugin__view-switch-btn"
+            onClick={() => setShowTranscript(false)}
+            aria-label="Show notes"
+        />
+    );
+
+    // Re-fetch and delete rebuild or destroy the transcript; they are the rare
+    // pair, so they sit in the scrolling header at the top of the list rather
+    // than on the row that stays on screen.
+    const transcriptRefetchButton = hasTranscript && !readOnly ? (
+        <button
+            ref={(el) => {
+                if (el) {
+                    el.empty();
+                    setIcon(el, 'list-restart');
+                }
+            }}
+            className="youtnote-plugin__small-btn"
+            onClick={handleRefetchTranscript}
+            disabled={isFetchingTranscript}
+            aria-label="Re-fetch transcript from YouTube"
+        />
+    ) : null;
+
+    const transcriptDeleteButton = hasTranscript && !readOnly ? (
+        <button
+            ref={(el) => {
+                if (el) {
+                    el.empty();
+                    setIcon(el, 'trash');
+                }
+            }}
+            className="youtnote-plugin__small-btn"
+            onClick={handleDeleteTranscript}
+            disabled={isFetchingTranscript}
+            aria-label="Delete transcript"
+        />
+    ) : null;
+
+    // What the pinned row carries: the search field, following playback, the
+    // page switch and full screen. Everything that changes the transcript
+    // itself stays in the header above. Searching is the same mode as on the
+    // notes page: only the exit stays beside the field.
+    const transcriptBarButtons = (
+        <>
+            {isSearchMode && (
+                <button
+                    ref={(el) => {
+                        if (el) {
+                            el.empty();
+                            setIcon(el, 'arrow-left');
+                        }
+                    }}
+                    className="youtnote-plugin__note-tool-btn youtnote-plugin__search-exit"
+                    onClick={() => {
+                        setSearchQuery('');
+                        exitMobileSearch();
+                    }}
+                    aria-label="Exit search"
+                />
+            )}
+            {!isSearchMode && (<>
+            {hasTranscript && (
+                <button
+                    ref={(el) => {
+                        if (el) {
+                            el.empty();
+                            setIcon(el, 'locate-fixed');
+                        }
+                    }}
+                    className={classNames('youtnote-plugin__note-tool-btn youtnote-plugin__transcript-sync-btn', {
+                        'youtnote-plugin__active': isTranscriptFollowing,
+                    })}
+                    onClick={() => { void handleSyncTranscriptPlayback(); }}
+                    aria-pressed={isTranscriptFollowing}
+                    aria-label={isTranscriptFollowing ? 'Following playback' : 'Sync transcript with playback'}
+                />
+            )}
+            {hideTranscriptButton}
+            {fullscreenButton}
+            </>)}
+        </>
+    );
+
+    // Header actions. With the row pinned on a phone the row owns the switch and
+    // the sync, so the header only keeps the rare pair (and AI); everywhere else
+    // the header still hands over the whole set, because there is no row.
+    const transcriptHeaderButtons = transcriptActionsPinned ? (
+        <>
+            {transcriptRefetchButton}
+            {transcriptDeleteButton}
+            {aiGenerateButton}
+        </>
+    ) : (
+        <>
+            <button
+                ref={(el) => {
+                    if (el) {
+                        el.empty();
+                        setIcon(el, 'arrow-left');
+                    }
+                }}
+                className="youtnote-plugin__small-btn"
+                onClick={() => setShowTranscript(false)}
+                aria-label="Back to notes"
+            />
+            {transcriptRefetchButton}
+            {transcriptDeleteButton}
+            {hasTranscript && (
+                <button
+                    ref={(el) => {
+                        if (el) {
+                            el.empty();
+                            setIcon(el, 'locate-fixed');
+                        }
+                    }}
+                    className={classNames('youtnote-plugin__small-btn youtnote-plugin__transcript-sync-btn', {
+                        'youtnote-plugin__active': isTranscriptFollowing,
+                    })}
+                    onClick={() => { void handleSyncTranscriptPlayback(); }}
+                    aria-pressed={isTranscriptFollowing}
+                    aria-label={isTranscriptFollowing ? 'Following playback' : 'Sync transcript with playback'}
+                />
+            )}
+            {aiGenerateButton}
+            {/* Without a pinned row (or without captions to pin it for) this
+                is the only way in or out of the mode. */}
+            {fullscreenButton}
+        </>
+    );
+
+    const transcriptToolRow = transcriptActionsPinned ? (
+        <div className="youtnote-plugin__note-tool-row">
+            {transcriptSearch}
+            {transcriptBarButtons}
+        </div>
     ) : null;
 
     const playerSection = (
@@ -1914,7 +2131,7 @@ export const YoutubePluginView: React.FC<YoutubePluginViewProps> = ({
             // the video. Pinned: the row rides inside the card, so the video and
             // the row are one sticky element. Not pinned: the row stays in the
             // notes pane, right above the list, where it belongs.
-            'youtnote-plugin__player-card--with-notes-tools': isMobile && isPinnedLayout && notesToolRow !== null,
+            'youtnote-plugin__player-card--with-notes-tools': isMobile && isPinnedLayout && (notesToolRow !== null || transcriptToolRow !== null),
             // On a phone the search field trades the video for the results:
             // the pinned strip plus the keyboard left a sliver of list.
             'youtnote-plugin__player-card--search-folded': isMobile && isPinnedLayout && isMobileSearchActive,
@@ -1943,6 +2160,7 @@ export const YoutubePluginView: React.FC<YoutubePluginViewProps> = ({
             {/* Inside the card, after the video: one sticky element carries
                 both, so the pair can never drift apart. */}
             {isMobile && isPinnedLayout && notesToolRow}
+            {transcriptToolRow}
         </div>
     );
 
@@ -2075,76 +2293,13 @@ export const YoutubePluginView: React.FC<YoutubePluginViewProps> = ({
                                 </>
                             )}
                         </div>
-                        {activeVideoId && (
+                        {activeVideoId && (showTranscript || !transcriptActionsPinned) && (
                             <div className="youtnote-plugin__note-list-header-actions">
                                 <div className="youtnote-plugin__note-list-action-btns-container">
-                                    {showTranscript ? (
+                                    {showTranscript ? transcriptHeaderButtons : (
                                         <>
-                                            <button
-                                                ref={(el) => {
-                                                    if (el) {
-                                                        el.empty();
-                                                        setIcon(el, 'arrow-left');
-                                                    }
-                                                }}
-                                                className="youtnote-plugin__small-btn"
-                                                onClick={() => setShowTranscript(false)}
-                                                aria-label="Back to notes"
-                                            />
-                                            {hasTranscript && !readOnly && (
-                                                <button
-                                                    ref={(el) => {
-                                                        if (el) {
-                                                            el.empty();
-                                                            setIcon(el, 'list-restart');
-                                                        }
-                                                    }}
-                                                    className="youtnote-plugin__small-btn"
-                                                    onClick={handleRefetchTranscript}
-                                                    disabled={isFetchingTranscript}
-                                                    aria-label="Re-fetch transcript from YouTube"
-                                                />
-                                            )}
-                                            {hasTranscript && !readOnly && (
-                                                <button
-                                                    ref={(el) => {
-                                                        if (el) {
-                                                            el.empty();
-                                                            setIcon(el, 'trash');
-                                                        }
-                                                    }}
-                                                    className="youtnote-plugin__small-btn"
-                                                    onClick={handleDeleteTranscript}
-                                                    disabled={isFetchingTranscript}
-                                                    aria-label="Delete transcript"
-                                                />
-                                            )}
-                                            {hasTranscript && (
-                                                <button
-                                                    ref={transcriptSyncButtonRef}
-                                                    className={classNames('youtnote-plugin__small-btn youtnote-plugin__transcript-sync-btn', {
-                                                        'youtnote-plugin__active': isTranscriptFollowing,
-                                                    })}
-                                                    onClick={() => { void handleSyncTranscriptPlayback(); }}
-                                                    aria-pressed={isTranscriptFollowing}
-                                                    aria-label={isTranscriptFollowing ? 'Following playback' : 'Sync transcript with playback'}
-                                                />
-                                            )}
-                                            {aiGenerateButton}
-                                        </>
-                                    ) : (
-                                        <>
-                                            <button
-                                                ref={(el) => {
-                                                    if (el) {
-                                                        el.empty();
-                                                        setIcon(el, 'captions');
-                                                    }
-                                                }}
-                                                className="youtnote-plugin__small-btn"
-                                                onClick={() => setShowTranscript(true)}
-                                                aria-label="Show transcript"
-                                            />
+                                            {/* The switch moved into the pinned row on a phone. */}
+                                            {!(isMobile && isPinnedLayout) && showTranscriptButton}
                                             {aiGenerateButton}
                                             {!readOnly && (
                                             <button
@@ -2181,43 +2336,23 @@ export const YoutubePluginView: React.FC<YoutubePluginViewProps> = ({
                 </div>
                 {/* Only this row sticks: the counts and the header buttons above
                     it scroll away, so what stays on screen is just the search
-                    box and its two controls. */}
+                    box and its two controls. With the video pinned the
+                    transcript row lives inside the card instead. */}
                 <div className="youtnote-plugin__note-tool-row-band">
                     {isMobile && isPinnedLayout ? null : notesToolRow}
-                    {activeVideoId && showTranscript && hasTranscript && (
+                    {activeVideoId && showTranscript && hasTranscript && !transcriptActionsPinned && (
                         <div className="youtnote-plugin__note-tool-row">
-                            <div className="youtnote-plugin__note-search-container">
-                                <input
-                                    className="youtnote-plugin__note-search-input"
-                                    placeholder="Search transcript..."
-                                    value={searchQuery}
-                                    onChange={(e) => setSearchQuery(e.target.value)}
-                                    onKeyDown={(e) => {
-                                        e.stopPropagation();
-                                    }}
-                                    aria-label="Search transcript"
-                                />
-                                {searchQuery && (
-                                    <button
-                                        ref={(el) => {
-                                            if (el) {
-                                                el.empty();
-                                                setIcon(el, 'x');
-                                            }
-                                        }}
-                                        className="clickable-icon youtnote-plugin__note-search-clear"
-                                        onClick={() => setSearchQuery('')}
-                                        aria-label="Clear search"
-                                    />
-                                )}
-                            </div>
+                            {transcriptSearch}
                         </div>
                     )}
                 </div>
                 {showTranscript ? (
                     <div
                         ref={transcriptListRef}
-                        className={classNames('youtnote-plugin__transcript-list', { 'youtnote-plugin__focus-hidden': isSearchMode })}
+                        // Not `focus-hidden` while searching: the captions are
+                        // the search results, the same way the notes list stays
+                        // visible in the notes search. Only the header folds away.
+                        className="youtnote-plugin__transcript-list"
                         onWheel={handleTranscriptManualScroll}
                         onTouchMove={handleTranscriptManualScroll}
                         onPointerDown={(e) => {
@@ -2332,19 +2467,10 @@ export const YoutubePluginView: React.FC<YoutubePluginViewProps> = ({
                 )}
             </div>
             </div>
+            {/* The sync control lives on the pinned row now, so the floating
+                layer keeps only the way back to the top. */}
             {isMobile && showTranscript && hasTranscript && filteredTranscript.length > 0 && !isFetchingTranscript && editingTranscriptIndex === null && showTranscriptScrollTop && (
                 <div className="youtnote-plugin__transcript-floating-actions">
-                    <button
-                        type="button"
-                        ref={transcriptSyncFloatingButton.setButtonRef}
-                        className="youtnote-plugin__transcript-floating-btn youtnote-plugin__transcript-floating-sync-btn"
-                        onClick={handleTranscriptFloatingSync}
-                        onPointerDown={transcriptSyncFloatingButton.onPointerDown}
-                        onPointerCancel={transcriptSyncFloatingButton.onPointerCancel}
-                        onPointerLeave={transcriptSyncFloatingButton.onPointerLeave}
-                        aria-pressed={isTranscriptFollowing}
-                        aria-label={isTranscriptFollowing ? 'Following playback' : 'Sync transcript with playback'}
-                    />
                     <button
                         type="button"
                         ref={transcriptScrollTopButton.setButtonRef}
