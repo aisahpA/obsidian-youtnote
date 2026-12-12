@@ -94,7 +94,7 @@ interface Harness {
     deliverInfo(info: Record<string, unknown>): void;
 }
 
-function makeHarness(proxyShellUrl?: string): Harness {
+function makeHarness(shellMode = false, proxyShellUrl?: string): Harness {
     const timers = new ManualTimers();
     const listeners = new Map<string, Set<(event: unknown) => void>>();
     const win: FakeWindow = {
@@ -136,7 +136,9 @@ function makeHarness(proxyShellUrl?: string): Harness {
         'videoA000000',
         onReady,
         onError,
-        proxyShellUrl === undefined ? undefined : { proxyShellUrl },
+        proxyShellUrl === undefined
+            ? { shellMode }
+            : { shellMode, proxyShellUrl },
     );
     const commands = () => contentWindow.postMessage.mock.calls
         .map(call => JSON.parse(call[0] as string) as { event: string; func: string; args: unknown[] })
@@ -373,13 +375,13 @@ describe('YouTubeIframeAdapter self-hosted proxy shell', () => {
     const SHELL = 'https://shell.example.com/youtnote-shell.html';
 
     it('points the iframe at the proxy shell and passes the video id', () => {
-        const h = makeHarness(SHELL);
+        const h = makeHarness(false, SHELL);
         expect(h.iframe.src).toBe(`${SHELL}?v=videoA000000`);
         expect(h.commands()).toHaveLength(0);
     });
 
     it('addresses the shell origin, which forwards to YouTube', () => {
-        const h = makeHarness(SHELL);
+        const h = makeHarness(false, SHELL);
         h.fireIframeLoad();
         const target: unknown = h.iframe.contentWindow.postMessage.mock.calls[0][1];
         expect(target).toBe('https://shell.example.com');
@@ -388,7 +390,7 @@ describe('YouTubeIframeAdapter self-hosted proxy shell', () => {
     });
 
     it('registers listening again once the inner player reports ready', () => {
-        const h = makeHarness(SHELL);
+        const h = makeHarness(false, SHELL);
         h.fireIframeLoad();
         h.iframe.contentWindow.postMessage.mockClear();
         h.deliver({ event: 'youtnote-shell-ready' });
@@ -397,8 +399,32 @@ describe('YouTubeIframeAdapter self-hosted proxy shell', () => {
             .toMatchObject({ event: 'listening' });
     });
 
+    it('falls back to the built-in shell when the proxy never reports ready', async () => {
+        const h = makeHarness(false, SHELL);
+        expect(h.iframe.src).toBe(`${SHELL}?v=videoA000000`);
+        await h.timers.pump(5000);
+        expect(h.iframe.src).toContain('https://releases.obsidian.md/youtube?v=videoA000000');
+        await h.timers.pump(0);
+        expect(h.onReady).toHaveBeenCalledTimes(1);
+    });
+
+    it('keeps the proxy shell when it reports ready in time', async () => {
+        const h = makeHarness(false, SHELL);
+        h.deliver({ event: 'youtnote-shell-ready' });
+        await h.timers.pump(5000);
+        expect(h.iframe.src).toBe(`${SHELL}?v=videoA000000`);
+        expect(h.onReady).not.toHaveBeenCalled();
+    });
+
+    it('does not fall back after destroy', async () => {
+        const h = makeHarness(false, SHELL);
+        h.adapter.destroy();
+        await h.timers.pump(5000);
+        expect(h.iframe.src).toBe(`${SHELL}?v=videoA000000`);
+    });
+
     it('seeks over the bridge instead of reloading the iframe', async () => {
-        const h = makeHarness(SHELL);
+        const h = makeHarness(false, SHELL);
         h.fireIframeLoad();
         h.deliver({ event: 'onReady' });
         const srcBefore = h.iframe.src;
@@ -409,5 +435,59 @@ describe('YouTubeIframeAdapter self-hosted proxy shell', () => {
         h.deliverInfo({ currentTime: 42 });
         await h.timers.pump(250);
         await pending;
+    });
+});
+
+describe('YouTubeIframeAdapter iOS shell mode', () => {
+    it('points the iframe at the Obsidian shell and reports ready without any message', async () => {
+        const h = makeHarness(true);
+        expect(h.iframe.src).toBe(
+            'https://releases.obsidian.md/youtube?v=videoA000000&playsinline=1&rel=0',
+        );
+        await h.timers.pump(0);
+        expect(h.onReady).toHaveBeenCalledTimes(1);
+        expect(h.commands()).toHaveLength(0);
+    });
+
+    it('seeks by reloading the shell with a start position instead of posting', async () => {
+        const h = makeHarness(true);
+        await h.timers.pump(0);
+        await h.adapter.seek(125);
+        expect(h.iframe.src).toContain('start=125');
+        expect(h.iframe.src).toContain('autoplay=1');
+        expect(h.commands()).toHaveLength(0);
+        await expect(h.adapter.getCurrentTime()).resolves.toBe(125);
+    });
+
+    it('seekAndPause reloads without autoplay, leaving the play decision to the setting', async () => {
+        const h = makeHarness(true);
+        await h.timers.pump(0);
+        await h.adapter.seekAndPause(42);
+        expect(h.iframe.src).toContain('start=42');
+        expect(h.iframe.src).not.toContain('autoplay');
+    });
+
+    it('play after an autoplay reload does not reload a second time', async () => {
+        const h = makeHarness(true);
+        await h.timers.pump(0);
+        await h.adapter.seek(42);
+        const afterSeek = h.iframe.src;
+        await h.adapter.play();
+        expect(h.iframe.src).toBe(afterSeek);
+    });
+
+    it('loadVideo reuses the shell for the same id and reloads for a new one', async () => {
+        const h = makeHarness(true);
+        await h.timers.pump(0);
+        const before = h.iframe.src;
+        await h.adapter.loadVideo('videoA000000');
+        expect(h.iframe.src).toBe(before);
+        await h.adapter.loadVideo('videoB111111');
+        expect(h.iframe.src).toContain('v=videoB111111');
+    });
+
+    it('reports no duration because the shell has no back channel', async () => {
+        const h = makeHarness(true);
+        await expect(h.adapter.getDuration()).resolves.toBe(0);
     });
 });

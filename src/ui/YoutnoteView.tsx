@@ -379,6 +379,12 @@ export const YoutubePluginView: React.FC<YoutubePluginViewProps> = ({
      */
     const revealAfterEditRef = useRef<NoteId | null>(null);
     /**
+     * The iOS shell cannot report the playhead, so a new note stops at the
+     * timestamp input first. Remember which note it is so the body editor can be
+     * opened once the timestamp is filled in or skipped.
+     */
+    const pendingTimestampNoteRef = useRef<NoteId | null>(null);
+    /**
      * Scrolls the page so a note sits right under the pinned player. The row is
      * measured from the strip's bottom, not the viewport top, because the
      * sticky card can be "visible" and still be half hidden behind it.
@@ -835,7 +841,7 @@ export const YoutubePluginView: React.FC<YoutubePluginViewProps> = ({
                 // JS bridge, so seeking does not reload the player and pause works.
                 // Desktop and Android embed YouTube directly.
                 if (Platform.isIosApp) return { proxyShellUrl: DEFAULT_IOS_SHELL_URL };
-                return {};
+                return { shellMode: false };
             })());
 
             playerAdapterRef.current = adapter;
@@ -1092,6 +1098,21 @@ export const YoutubePluginView: React.FC<YoutubePluginViewProps> = ({
         // the viewport while its top half is behind the player; leaving the
         // editor is where the list actually goes to the new note.
         if (isPinnedLayout) revealAfterEditRef.current = newNoteId;
+
+        if (playerAdapter?.isShellMode()) {
+            // The iOS shell cannot report the playhead, so this note would start
+            // at 0s. Rather than making the reader double-click the timestamp to
+            // fix it afterwards, stop at the timestamp input right away; Enter
+            // skips it, saving confirms it, and the body editor follows.
+            setEditingNoteId(null);
+            setEditNoteBody('');
+            setTimestampError(null);
+            setEditTimestampValue('');
+            setEditingTimestampId(newNoteId);
+            pendingTimestampNoteRef.current = newNoteId;
+            return;
+        }
+
         setEditingNoteId(newNoteId);
         setEditNoteBody('');
     };
@@ -1247,11 +1268,24 @@ export const YoutubePluginView: React.FC<YoutubePluginViewProps> = ({
         }
     };
 
+    /**
+     * The note just added that is still waiting for its timestamp: once that step
+     * is done (filled in or skipped), open the body editor so the note can be
+     * written in one pass.
+     */
+    const continueToBodyAfterTimestamp = (noteId: NoteId) => {
+        if (pendingTimestampNoteRef.current !== noteId) return;
+        pendingTimestampNoteRef.current = null;
+        setEditingNoteId(noteId);
+        setEditNoteBody('');
+    };
+
     const saveTimestampEdit = async (noteId: NoteId) => {
         if (readOnly || !renderMutationGuard()) return;
         if (!editTimestampValue.trim()) {
             setEditingTimestampId(null);
             setTimestampError(null);
+            continueToBodyAfterTimestamp(noteId);
             return;
         }
 
@@ -1279,11 +1313,14 @@ export const YoutubePluginView: React.FC<YoutubePluginViewProps> = ({
 
         // Seek to the new timestamp in the player
         await seekToTimestamp(result.seconds, 'note');
+        continueToBodyAfterTimestamp(noteId);
     };
 
     const cancelTimestampEdit = () => {
+        const noteId = editingTimestampId;
         setEditingTimestampId(null);
         setTimestampError(null);
+        if (noteId) continueToBodyAfterTimestamp(noteId);
     };
 
     const deleteNote = (noteId: NoteId) => {

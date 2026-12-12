@@ -12,6 +12,24 @@ const YT_STATE = {
 const NOCOOKIE_ORIGIN = 'https://www.youtube-nocookie.com';
 const YT_URL_PARAMETERS = '?enablejsapi=1&playsinline=1&rel=0&cc_load_policy=0';
 
+// The WKWebView page on iOS has origin capacitor://localhost, and WebKit does
+// not attach a Referer to subresources of a non-http(s) parent document
+// (bugs.webkit.org #169846), so YouTube rejects the embed with error 153.
+// Obsidian's own core embed points the iframe at its https shell page, which
+// builds the real player under a real origin; this constant reuses that
+// endpoint. The catch: the shell forwards no postMessage, so the IFrame API is
+// unavailable on iOS -- seeking reloads the iframe with a start parameter and
+// the playhead is only what we recorded ourselves.
+const IOS_SHELL_URL = 'https://releases.obsidian.md/youtube';
+
+/**
+ * How long the self-hosted shell may load without reporting before the address
+ * counts as unusable (unreachable, blocked, or not actually our shell) and
+ * playback falls back to the built-in read-only shell. The page reports as soon
+ * as it loads, so this only has to cover the HTML itself, not the inner player.
+ */
+const SHELL_PROBE_TIMEOUT_MS = 5000;
+
 interface YTMessageEvent {
     event?: string;
     info?: number | YTInfoPayload;
@@ -34,6 +52,16 @@ export class YouTubeIframeAdapter implements PlayerAdapter {
     private destroyed: boolean = false;
     private ready: boolean = false;
     private ownerWindow: Window;
+    /** iOS shell mode: the iframe points at Obsidian's https shell, no postMessage channel. */
+    private shellMode: boolean = false;
+
+    /**
+     * Whether the last reload carried `autoplay` in shell mode. With autoplay the
+     * shell builds the player right away, so calling `play()` again would reload
+     * the same video a second time -- a visible flicker and a wasted request --
+     * and `play()` skips it on that basis.
+     */
+    private lastReloadAutoplay: boolean = false;
 
     // Cached state updated via infoDelivery / onStateChange messages
     private cachedCurrentTime: number = 0;
@@ -51,6 +79,12 @@ export class YouTubeIframeAdapter implements PlayerAdapter {
      * them to YouTube, instead of going straight to youtube-nocookie.com.
      */
     private proxyShellOrigin: string | null = null;
+    /**
+     * Health probe for the self-hosted shell. Non-null means the address is not
+     * confirmed working yet: the shell clears it by reporting, and a timeout
+     * falls back to the built-in read-only shell.
+     */
+    private shellProbeTimer: number | null = null;
     private pendingAutoPause: {
         timestamp: number;
         resolve: () => void;
@@ -64,12 +98,13 @@ export class YouTubeIframeAdapter implements PlayerAdapter {
         videoId: string,
         onReady: () => void,
         onError?: (errorCode: number) => void,
-        options?: { proxyShellUrl?: string },
+        options?: { shellMode?: boolean; proxyShellUrl?: string },
     ) {
         this.iframeElement = iframeElement;
         this.videoId = videoId;
         this.onReadyCallback = onReady;
         this.onErrorCallback = onError;
+        this.shellMode = options?.shellMode === true;
         this.ownerWindow = iframeElement.ownerDocument.defaultView ?? window;
 
         this.boundMessageHandler = this.handleMessage.bind(this);
@@ -90,8 +125,21 @@ export class YouTubeIframeAdapter implements PlayerAdapter {
                 const separator = proxyShellUrl.includes('?') ? '&' : '?';
                 iframeElement.src = `${proxyShellUrl}${separator}v=${encodeURIComponent(videoId)}`;
                 iframeElement.addEventListener('load', this.onIframeLoad, { once: true });
+                this.startShellProbe();
                 return;
             }
+        }
+
+        if (this.shellMode) {
+            // The shell does not implement the IFrame API: no onReady message,
+            // no control channel. The playhead only lives in our own record, so
+            // mark the player operable right away.
+            this.ready = true;
+            iframeElement.src = this.buildShellSrc(videoId);
+            this.ownerWindow.setTimeout(() => {
+                if (!this.destroyed) this.onReadyCallback();
+            }, 0);
+            return;
         }
 
         // Set the src so the iframe actually loads the video
@@ -104,15 +152,69 @@ export class YouTubeIframeAdapter implements PlayerAdapter {
         iframeElement.addEventListener('load', this.onIframeLoad, { once: true });
     }
 
+    /**
+     * Shell page URL: everything except `v` is forwarded verbatim to the inner
+     * embed. The shell has no JS bridge, so a start position can only be
+     * expressed through `start`.
+     */
+    private buildShellSrc(videoId: string, startSec?: number, autoplay?: boolean): string {
+        const params = new URLSearchParams();
+        params.set('v', videoId);
+        params.set('playsinline', '1');
+        params.set('rel', '0');
+        if (startSec !== undefined && startSec > 0) {
+            params.set('start', String(Math.floor(startSec)));
+        }
+        if (autoplay) params.set('autoplay', '1');
+        return `${IOS_SHELL_URL}?${params.toString()}`;
+    }
+
     /** Where messages go: straight to YouTube, or through the self-hosted shell. */
     private messageTargetOrigin(): string {
         return this.proxyShellOrigin ?? NOCOOKIE_ORIGIN;
     }
 
     private onIframeLoad = (): void => {
-        if (this.destroyed) return;
+        if (this.destroyed || this.shellMode) return;
         this.sendListening();
     };
+
+    private startShellProbe(): void {
+        this.clearShellProbe();
+        this.shellProbeTimer = this.ownerWindow.setTimeout(() => {
+            this.shellProbeTimer = null;
+            this.degradeToBuiltinShell();
+        }, SHELL_PROBE_TIMEOUT_MS);
+    }
+
+    private clearShellProbe(): void {
+        if (this.shellProbeTimer === null) return;
+        this.ownerWindow.clearTimeout(this.shellProbeTimer);
+        this.shellProbeTimer = null;
+    }
+
+    /**
+     * Fall back to the built-in read-only shell when the self-hosted one never
+     * reports. This is a safety net: playback works, but everything degrades to
+     * the old behaviour -- seeking reloads the iframe, there is no pause, and the
+     * real playhead is unreadable.
+     */
+    private degradeToBuiltinShell(): void {
+        if (this.destroyed || this.shellMode) return;
+        console.warn(
+            '[PlayerAdapter] Self-hosted shell did not report ready, falling back to the built-in shell',
+        );
+        this.shellMode = true;
+        this.proxyShellOrigin = null;
+        this.ready = true;
+        this.iframeElement.src = this.buildShellSrc(
+            this.videoId,
+            this.cachedCurrentTime > 0 ? this.cachedCurrentTime : undefined,
+        );
+        this.ownerWindow.setTimeout(() => {
+            if (!this.destroyed) this.onReadyCallback();
+        }, 0);
+    }
 
     /**
      * YouTube's iframe only starts pushing onReady / state / infoDelivery after
@@ -129,7 +231,7 @@ export class YouTubeIframeAdapter implements PlayerAdapter {
     }
 
     private sendCommand(func: string, args: unknown[] = []): void {
-        if (this.destroyed) return;
+        if (this.destroyed || this.shellMode) return;
         const win = this.iframeElement.contentWindow;
         if (!win) return;
         win.postMessage(JSON.stringify({ event: 'command', func, args }), this.messageTargetOrigin());
@@ -155,6 +257,8 @@ export class YouTubeIframeAdapter implements PlayerAdapter {
 
         // The self-hosted shell's inner player is ready: now it is our turn to register for listening.
         if (data.event === 'youtnote-shell-ready') {
+            // The shell is alive, so the address works; no need to fall back.
+            this.clearShellProbe();
             this.sendListening();
             return;
         }
@@ -230,6 +334,18 @@ export class YouTubeIframeAdapter implements PlayerAdapter {
     }
 
     async loadVideo(videoId: string): Promise<void> {
+        if (this.shellMode) {
+            // The constructor already pointed src at this video, so a repeated call needs no reload.
+            if (this.destroyed || videoId === this.videoId) return;
+            this.operationGeneration++;
+            this.videoId = videoId;
+            this.cachedCurrentTime = 0;
+            this.cachedDuration = 0;
+            this.notifyTimeUpdate();
+            this.iframeElement.src = this.buildShellSrc(videoId);
+            return;
+        }
+
         const generation = ++this.operationGeneration;
         this.pendingLoadCancel?.();
         this.pendingLoadCancel = null;
@@ -347,6 +463,7 @@ export class YouTubeIframeAdapter implements PlayerAdapter {
         this.pendingLoadCancel?.();
         this.pendingLoadCancel = null;
         this.clearPendingAutoPause(true);
+        this.clearShellProbe();
         this.pendingLoadErrorHandler = null;
         this.timeUpdateListeners.clear();
         this.ownerWindow.removeEventListener('message', this.boundMessageHandler);
@@ -355,6 +472,12 @@ export class YouTubeIframeAdapter implements PlayerAdapter {
     }
 
     async seek(timestampSec: number, isValid?: () => boolean): Promise<void> {
+        if (this.shellMode) {
+            if (this.destroyed || (isValid !== undefined && !isValid())) return;
+            this.shellReload(timestampSec, true);
+            return;
+        }
+
         const generation = this.operationGeneration;
         const isCurrent = () =>
             !this.destroyed
@@ -434,7 +557,26 @@ export class YouTubeIframeAdapter implements PlayerAdapter {
      * a second, and `autoplay` starts playing from there. There is no other
      * channel.
      */
+    private shellReload(timestampSec: number, autoplay: boolean): void {
+        if (this.destroyed) return;
+        this.cachedCurrentTime = timestampSec;
+        this.notifyTimeUpdate();
+        this.lastReloadAutoplay = autoplay;
+        this.iframeElement.src = this.buildShellSrc(this.videoId, timestampSec, autoplay);
+    }
+
+    /** Shell mode has no real control channel; the UI uses this to hide buttons. */
+    isShellMode(): boolean {
+        return this.shellMode;
+    }
+
     play(): Promise<void> {
+        if (this.shellMode) {
+            // The last reload carried autoplay, so the player starts on its own; do not reload again.
+            if (this.lastReloadAutoplay) return Promise.resolve();
+            this.shellReload(this.cachedCurrentTime, true);
+            return Promise.resolve();
+        }
         try {
             this.sendCommand('playVideo');
         } catch (err) {
@@ -444,6 +586,10 @@ export class YouTubeIframeAdapter implements PlayerAdapter {
     }
 
     pause(): Promise<void> {
+        // Shell mode cannot pause (no postMessage channel) and must not reload --
+        // a reload would drag the picture back to the last seek position. Pausing
+        // is left to YouTube's own controls.
+        if (this.shellMode) return Promise.resolve();
         try {
             this.sendCommand('pauseVideo');
         } catch (err) {
@@ -452,7 +598,21 @@ export class YouTubeIframeAdapter implements PlayerAdapter {
         return Promise.resolve();
     }
 
+    /**
+     * In shell mode this sends no autoplay: whether playback starts after the
+     * jump is the reader's "click a timestamp to play" switch decision, not the
+     * player's. The cost must be stated plainly: the shell has no pause channel,
+     * so "jump to that frame and hold" is impossible -- a reload without autoplay
+     * can only stop on the cover image. That is a hard limit of the shell
+     * approach, not something this method can work around.
+     */
     async seekAndPause(timestampSec: number, isValid?: () => boolean): Promise<void> {
+        if (this.shellMode) {
+            if (this.destroyed || (isValid !== undefined && !isValid())) return;
+            this.shellReload(timestampSec, false);
+            return;
+        }
+
         const generation = this.operationGeneration;
         const isCurrent = () =>
             !this.destroyed
