@@ -671,11 +671,22 @@ to avoid conflicts with other plugins */
    `.svg-icon` through a variable a plain button does not provide), and WebKit
    paints its native control look even over a transparent background. Named
    one by one instead of a catch-all, so the rows that already size their icons
-   (edit-action, search-clear, the tool row above) keep their own numbers. */
+   (search-clear, the tool row above) keep their own numbers. */
 .youtnote-plugin__note-actions button,
 .youtnote-plugin__plugin-container .youtnote-plugin__small-btn,
 button.youtnote-plugin__add-btn,
 .youtnote-plugin__mobile-save-btn {
+    -webkit-appearance: none;
+    appearance: none;
+}
+
+/* The edit head's two buttons (cancel/done on a phone and an iPad) and the
+   caption panel's floating circles were what the first pass missed: they size
+   their glyphs already, so the missing box was not the problem — leaving
+   `appearance` alone was. WebKit keeps painting its native control over them,
+   and the result is the empty grey button the iPad showed. */
+.youtnote-plugin__edit-action,
+.youtnote-plugin__transcript-floating-btn {
     -webkit-appearance: none;
     appearance: none;
 }
@@ -1016,6 +1027,13 @@ button.youtnote-plugin__add-btn > svg,
     align-items: center;
     justify-content: center;
     cursor: var(--cursor-link);
+}
+
+/* The circle is 48px, so the glyph inside it is not the 16px of a text row. */
+.youtnote-plugin__transcript-floating-btn svg {
+    width: var(--icon-l, 22px);
+    height: var(--icon-l, 22px);
+    flex: 0 0 auto;
 }
 
 /* Resize Handle */
@@ -1498,9 +1516,10 @@ button.youtnote-plugin__add-btn > svg,
     height: 40px;
 }
 
-.is-mobile .youtnote-plugin__edit-action .svg-icon {
+.is-mobile .youtnote-plugin__edit-action svg {
     width: var(--icon-l, 22px);
     height: var(--icon-l, 22px);
+    flex: 0 0 auto;
 }
 
 /* Mobile needs a bigger tap target than a 26px row */
@@ -1792,9 +1811,13 @@ button.youtnote-plugin__add-btn > svg,
     transition: background-color 0.12s ease, color 0.12s ease;
 }
 
-.youtnote-plugin__edit-action .svg-icon {
-    width: var(--icon-m);
-    height: var(--icon-m);
+/* The glyph gets its box from the button, not from whatever class `setIcon`
+   happened to put on the svg: on iOS the bare button is the element whose
+   native control had no room for it. */
+.youtnote-plugin__edit-action svg {
+    width: var(--icon-m, 18px);
+    height: var(--icon-m, 18px);
+    flex: 0 0 auto;
 }
 
 /* The finger target is 48px even though the button reads as 40px. */
@@ -2755,11 +2778,12 @@ button.youtnote-plugin__add-btn {
 /* ---------------------------------- */
 
 /* Remove default button height */
-/* Applies to all buttons except add video, add note, submit video url and the
-   buttons of the search row: those are squares, and the explicit 36px height in
-   the tool row is the whole design (this rule outranks it by a `:not()` per
-   argument and was flattening every tool button to the height of its glyph). */
-.is-mobile .youtnote-plugin__plugin-container button:not(.youtnote-plugin__add-note-btn):not(.youtnote-plugin__add-video-submit):not(.youtnote-plugin__note-tool-btn){
+/* Applies to all buttons except add video, add note, submit video url, the
+   buttons of the search row and the edit head's two buttons: those are squares,
+   and the explicit height is the whole design (this rule outranks it by a
+   `:not()` per argument and was flattening every tool button to the height of
+   its glyph — which on the iPad also squeezed the cancel/done pair). */
+.is-mobile .youtnote-plugin__plugin-container button:not(.youtnote-plugin__add-note-btn):not(.youtnote-plugin__add-video-submit):not(.youtnote-plugin__note-tool-btn):not(.youtnote-plugin__edit-action){
     height: auto;
 }
 
