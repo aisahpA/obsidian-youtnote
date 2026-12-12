@@ -46,6 +46,11 @@ export class YouTubeIframeAdapter implements PlayerAdapter {
     private operationGeneration = 0;
     private pendingLoadCancel: (() => void) | null = null;
     private pendingLoadErrorHandler: ((errorCode: number) => void) | null = null;
+    /**
+     * Origin of the self-hosted shell. When set, messages go to it and it relays
+     * them to YouTube, instead of going straight to youtube-nocookie.com.
+     */
+    private proxyShellOrigin: string | null = null;
     private pendingAutoPause: {
         timestamp: number;
         resolve: () => void;
@@ -54,7 +59,13 @@ export class YouTubeIframeAdapter implements PlayerAdapter {
         isValid: (() => boolean) | undefined;
     } | null = null;
 
-    constructor(iframeElement: HTMLIFrameElement, videoId: string, onReady: () => void, onError?: (errorCode: number) => void) {
+    constructor(
+        iframeElement: HTMLIFrameElement,
+        videoId: string,
+        onReady: () => void,
+        onError?: (errorCode: number) => void,
+        options?: { proxyShellUrl?: string },
+    ) {
         this.iframeElement = iframeElement;
         this.videoId = videoId;
         this.onReadyCallback = onReady;
@@ -63,6 +74,25 @@ export class YouTubeIframeAdapter implements PlayerAdapter {
 
         this.boundMessageHandler = this.handleMessage.bind(this);
         this.ownerWindow.addEventListener('message', this.boundMessageHandler);
+
+        // Controllable shell: a self-hosted https page that enables enablejsapi
+        // and relays postMessage both ways. Unlike the read-only shell the full
+        // IFrame API works here -- seeking does not reload the iframe, and pause,
+        // real playback position and state callbacks all work again.
+        const proxyShellUrl = options?.proxyShellUrl?.trim();
+        if (proxyShellUrl) {
+            try {
+                this.proxyShellOrigin = new URL(proxyShellUrl).origin;
+            } catch {
+                this.proxyShellOrigin = null;
+            }
+            if (this.proxyShellOrigin) {
+                const separator = proxyShellUrl.includes('?') ? '&' : '?';
+                iframeElement.src = `${proxyShellUrl}${separator}v=${encodeURIComponent(videoId)}`;
+                iframeElement.addEventListener('load', this.onIframeLoad, { once: true });
+                return;
+            }
+        }
 
         // Set the src so the iframe actually loads the video
         // Using youtube-nocookie.com prevents doubleclick ad tracking scripts from trying to load and failing in Obsidian
@@ -74,18 +104,35 @@ export class YouTubeIframeAdapter implements PlayerAdapter {
         iframeElement.addEventListener('load', this.onIframeLoad, { once: true });
     }
 
+    /** Where messages go: straight to YouTube, or through the self-hosted shell. */
+    private messageTargetOrigin(): string {
+        return this.proxyShellOrigin ?? NOCOOKIE_ORIGIN;
+    }
+
     private onIframeLoad = (): void => {
         if (this.destroyed) return;
+        this.sendListening();
+    };
+
+    /**
+     * YouTube's iframe only starts pushing onReady / state / infoDelivery after
+     * the parent page has sent `listening`. When embedding directly, the iframe's
+     * load event is enough; with the shell, that load only means the shell page
+     * finished loading and the inner player is not up yet, so the shell reports
+     * again once its own iframe is ready (see the shell-ready branch of
+     * handleMessage).
+     */
+    private sendListening(): void {
         const win = this.iframeElement.contentWindow;
         if (!win) return;
-        win.postMessage(JSON.stringify({ event: 'listening', id: 1 }), NOCOOKIE_ORIGIN);
-    };
+        win.postMessage(JSON.stringify({ event: 'listening', id: 1 }), this.messageTargetOrigin());
+    }
 
     private sendCommand(func: string, args: unknown[] = []): void {
         if (this.destroyed) return;
         const win = this.iframeElement.contentWindow;
         if (!win) return;
-        win.postMessage(JSON.stringify({ event: 'command', func, args }), NOCOOKIE_ORIGIN);
+        win.postMessage(JSON.stringify({ event: 'command', func, args }), this.messageTargetOrigin());
     }
 
     private handleMessage(event: MessageEvent): void {
@@ -93,7 +140,7 @@ export class YouTubeIframeAdapter implements PlayerAdapter {
         // contexts; fall back to origin check when source is unavailable.
         const sourceOk = event.source != null
             ? event.source === this.iframeElement.contentWindow
-            : event.origin === NOCOOKIE_ORIGIN;
+            : event.origin === NOCOOKIE_ORIGIN || event.origin === this.proxyShellOrigin;
         if (!sourceOk) return;
         if (this.destroyed) return;
 
@@ -103,6 +150,12 @@ export class YouTubeIframeAdapter implements PlayerAdapter {
                 ? (JSON.parse(event.data) as YTMessageEvent)
                 : (event.data as YTMessageEvent);
         } catch {
+            return;
+        }
+
+        // The self-hosted shell's inner player is ready: now it is our turn to register for listening.
+        if (data.event === 'youtnote-shell-ready') {
+            this.sendListening();
             return;
         }
 
@@ -376,6 +429,11 @@ export class YouTubeIframeAdapter implements PlayerAdapter {
         return Promise.resolve(this.cachedDuration);
     }
 
+    /**
+     * In shell mode the only "control" is reloading the iframe: `start` jumps to
+     * a second, and `autoplay` starts playing from there. There is no other
+     * channel.
+     */
     play(): Promise<void> {
         try {
             this.sendCommand('playVideo');

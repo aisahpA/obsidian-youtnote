@@ -55,6 +55,6 @@ tmp/
 temp/
 
 .agents/
-docs/
+docs/mockups/
 reload.local.sh
 reload.sh

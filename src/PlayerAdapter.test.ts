@@ -94,7 +94,7 @@ interface Harness {
     deliverInfo(info: Record<string, unknown>): void;
 }
 
-function makeHarness(): Harness {
+function makeHarness(proxyShellUrl?: string): Harness {
     const timers = new ManualTimers();
     const listeners = new Map<string, Set<(event: unknown) => void>>();
     const win: FakeWindow = {
@@ -136,6 +136,7 @@ function makeHarness(): Harness {
         'videoA000000',
         onReady,
         onError,
+        proxyShellUrl === undefined ? undefined : { proxyShellUrl },
     );
     const commands = () => contentWindow.postMessage.mock.calls
         .map(call => JSON.parse(call[0] as string) as { event: string; func: string; args: unknown[] })
@@ -365,5 +366,48 @@ describe('YouTubeIframeAdapter seekAndPause auto-pause', () => {
         h.deliverState(STATE.PLAYING);
         await pending;
         expect(h.commands().map(c => c.func)).not.toContain('pauseVideo');
+    });
+});
+
+describe('YouTubeIframeAdapter self-hosted proxy shell', () => {
+    const SHELL = 'https://shell.example.com/youtnote-shell.html';
+
+    it('points the iframe at the proxy shell and passes the video id', () => {
+        const h = makeHarness(SHELL);
+        expect(h.iframe.src).toBe(`${SHELL}?v=videoA000000`);
+        expect(h.commands()).toHaveLength(0);
+    });
+
+    it('addresses the shell origin, which forwards to YouTube', () => {
+        const h = makeHarness(SHELL);
+        h.fireIframeLoad();
+        const target: unknown = h.iframe.contentWindow.postMessage.mock.calls[0][1];
+        expect(target).toBe('https://shell.example.com');
+        expect(JSON.parse(h.iframe.contentWindow.postMessage.mock.calls[0][0] as string))
+            .toMatchObject({ event: 'listening' });
+    });
+
+    it('registers listening again once the inner player reports ready', () => {
+        const h = makeHarness(SHELL);
+        h.fireIframeLoad();
+        h.iframe.contentWindow.postMessage.mockClear();
+        h.deliver({ event: 'youtnote-shell-ready' });
+        expect(h.iframe.contentWindow.postMessage).toHaveBeenCalledTimes(1);
+        expect(JSON.parse(h.iframe.contentWindow.postMessage.mock.calls[0][0] as string))
+            .toMatchObject({ event: 'listening' });
+    });
+
+    it('seeks over the bridge instead of reloading the iframe', async () => {
+        const h = makeHarness(SHELL);
+        h.fireIframeLoad();
+        h.deliver({ event: 'onReady' });
+        const srcBefore = h.iframe.src;
+        const pending = h.adapter.seek(42);
+        await h.timers.pump(0);
+        expect(h.iframe.src).toBe(srcBefore);
+        expect(h.commands().some(command => command.func === 'seekTo')).toBe(true);
+        h.deliverInfo({ currentTime: 42 });
+        await h.timers.pump(250);
+        await pending;
     });
 });

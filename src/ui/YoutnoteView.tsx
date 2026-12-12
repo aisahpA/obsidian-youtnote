@@ -3,6 +3,7 @@ import classNames from 'classnames';
 import { requestUrl, setIcon, Platform } from 'obsidian';
 import Sortable, { SortableEvent } from 'sortablejs';
 import { YouTubeIframeAdapter } from '../PlayerAdapter';
+import { DEFAULT_IOS_SHELL_URL } from '../constants';
 import { PlaybackPositionMemory, isPlayerPlaying, seekToSelection } from '../playback';
 import { VideoId, NoteId, Video, Note, TranscriptEntry } from '../types';
 import type { VideoSelectionRequest } from '../types';
@@ -829,7 +830,13 @@ export const YoutubePluginView: React.FC<YoutubePluginViewProps> = ({
                 if (errorCode === 101 || errorCode === 150) {
                     showEmbeddingError();
                 }
-            });
+            }, (() => {
+                // On iOS prefer the self-hosted controllable shell: it exposes a
+                // JS bridge, so seeking does not reload the player and pause works.
+                // Desktop and Android embed YouTube directly.
+                if (Platform.isIosApp) return { proxyShellUrl: DEFAULT_IOS_SHELL_URL };
+                return {};
+            })());
 
             playerAdapterRef.current = adapter;
             adapterIframeRef.current = currentIframe;
