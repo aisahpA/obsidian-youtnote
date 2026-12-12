@@ -1691,39 +1691,15 @@ to avoid conflicts with other plugins */
     pointer-events: none;
 }
 
-/* An open row's actions sit tight under its text: the row is a line of the
-   list, not a card with a footer, so it gets the divider and the buttons and
-   nothing else — the card's 12px gap and 8px padding would make a 45px row
-   twice its own height once it opens. The divider keeps that from reading as
-   a seam: a 2px gap of its own, no padding between the line and the buttons. */
+/* In list mode the actions are not drawn at all: a row is a line of notes, and
+   three icon buttons under every open line is what made "收起工具栏" a request
+   in the first place. The row's own menu (right click, and the long press that
+   stands in for it on a phone) already carries edit, copy and delete, so the
+   row loses nothing it cannot reach — and it stops taking two lines to say one.
+   The card (grid) layout keeps the row: a card has a footer, a line does not. */
 .youtnote-plugin__notes-list.is-list .youtnote-plugin__note-actions {
-    /* Two 30px targets side by side are one tap apart at the card's 4px gap,
-       and the delete one has no undo. A row keeps the line compact by keeping
-       the buttons small, not by pushing them together. */
-    gap: var(--size-4-2);
-    margin-top: var(--size-2-2);
-    /* The card's 8px between the divider and the buttons goes too: on a row
-       the divider is the whole separation. */
-    padding-top: 0;
+    display: none;
 }
-
-/* A row's buttons are one line of the list thick, like the timestamp in front
-   of them: the row has no room for a card-sized target. The padding is the
-   card's 16px sideways and a row's 2px up and down, so the glyphs stay a full
-   icon apart while the row keeps its height; squeezing both directions to 2px
-   left 20px targets with an 8px gap, which is one slip from the wrong one.
-   px, not a size variable: themes set --size-4-1 to 4px as often as to 8px,
-   and a hit target is not something a theme should halve. */
-.youtnote-plugin__notes-list.is-list .youtnote-plugin__note-actions button {
-    padding: 2px 8px;
-}
-
-.youtnote-plugin__notes-list.is-list .youtnote-plugin__note-actions .svg-icon {
-    width: var(--icon-s, 16px);
-    height: var(--icon-s, 16px);
-}
-
-
 
 /* Same finger target as the phone's edit buttons in the head. */
 .is-mobile .youtnote-plugin__note-actions button {
@@ -1954,11 +1930,30 @@ to avoid conflicts with other plugins */
     line-height: var(--youtnote-note-line-height, 1.5);
 }
 
-/* Selecting a row marks its frame, as it does in the card layout: a row that is
-   open and a row that is merely folded look the same, and the light is the only
-   thing that says which row the actions belong to. */
-.youtnote-plugin__notes-list.is-list .youtnote-plugin__note-card.youtnote-plugin__active-note {
-    border-color: var(--interactive-accent);
+/* Selecting a row does not draw a box around it. A line of notes is a line, not
+   a card, and on a row the accent frame also drew a 1px rectangle around the
+   empty timestamp column. The row says "this one" with its ink instead — the
+   brighter text of the lit row (see the `--text-normal` rule further up, which
+   serves both layouts) and nothing else: no border, no fill, no accent colour.
+   The frame stays in the box as `transparent` (not `none`) so the row does not
+   shift by a pixel, and the hover frame is outranked here: the row you just
+   clicked should not flash a box under the pointer. */
+.youtnote-plugin__notes-list.is-list .youtnote-plugin__note-card.youtnote-plugin__active-note,
+.youtnote-plugin__notes-list.is-list .youtnote-plugin__note-card.youtnote-plugin__active-note:hover {
+    border-color: transparent;
+}
+
+/* Editing draws its own accent frame inside the row (the box around the
+   editor), so the row's outer frame goes: two accent borders, one inside the
+   other, read as a selected card that happens to contain a field rather than
+   as a field being typed in. `transparent`, not `none`: the base card keeps
+   its border box, so the row does not jump when the edit starts or ends. The
+   hover and lit rules are named too — same specificity, so only the ones
+   listed stop painting. */
+.youtnote-plugin__notes-list.is-list .youtnote-plugin__note-card.is-editing,
+.youtnote-plugin__notes-list.is-list .youtnote-plugin__note-card.is-editing:hover,
+.youtnote-plugin__notes-list.is-list .youtnote-plugin__note-card.is-editing.youtnote-plugin__active-note {
+    border-color: transparent;
 }
 
 /* Collapse the rendered markdown's own top/bottom margins: the card grid

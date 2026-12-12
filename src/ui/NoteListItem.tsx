@@ -555,7 +555,11 @@ export const NoteListItem: React.FC<NoteListItemProps> = React.memo(({
                 read-only note keeps: it changes nothing, so the row is still
                 open for it. */}
             {/* The actions belong to the lit row, not the open one: expanding
-                is reading, and a row being read is not a row being edited. */}
+                is reading, and a row being read is not a row being edited.
+                The list layout does not draw them at all (see the .is-list rule
+                in styles.css): a row is a line of notes, and its menu already
+                carries the same three actions. The card layout keeps them —
+                a card has a footer, a line does not. */}
             {isActive && (
                 <div className="youtnote-plugin__note-actions" onClick={(e) => e.stopPropagation()}>
                     {!readOnly && (
