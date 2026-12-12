@@ -639,6 +639,64 @@ to avoid conflicts with other plugins */
     height: 36px;
 }
 
+/* The glyphs in this row are the icons `setIcon` inserts, and their size is the
+   only thing that decides whether the row reads as icons at all. Obsidian's
+   desktop CSS sizes `.svg-icon` through `--icon-size`; a bare <button> on iOS
+   also carries WebKit's native control look, which paints a filled square of
+   its own around a glyph it does not size. Both are settled here, in the
+   button's own colours: the svg gets an explicit box (with a pixel fallback for
+   a theme that leaves `--icon-s` undefined), and the native appearance is
+   turned off so the row is our row and not a row of system buttons. */
+.youtnote-plugin__note-tool-btn,
+.is-mobile .youtnote-plugin__note-tool-row .youtnote-plugin__note-tool-btn {
+    -webkit-appearance: none;
+    appearance: none;
+    background: transparent;
+    color: var(--text-muted);
+}
+
+.youtnote-plugin__note-tool-btn svg {
+    width: var(--icon-s, 16px);
+    height: var(--icon-s, 16px);
+    flex: 0 0 auto;
+}
+
+.is-mobile .youtnote-plugin__note-tool-row .youtnote-plugin__note-tool-btn svg {
+    width: var(--icon-m, 20px);
+    height: var(--icon-m, 20px);
+}
+
+/* The same two things go wrong for every other bare <button> this plugin fills
+   with `setIcon`: the glyph has no box of its own on iOS (the desktop app sizes
+   `.svg-icon` through a variable a plain button does not provide), and WebKit
+   paints its native control look even over a transparent background. Named
+   one by one instead of a catch-all, so the rows that already size their icons
+   (edit-action, search-clear, the tool row above) keep their own numbers. */
+.youtnote-plugin__note-actions button,
+.youtnote-plugin__plugin-container .youtnote-plugin__small-btn,
+button.youtnote-plugin__add-btn,
+.youtnote-plugin__mobile-save-btn {
+    -webkit-appearance: none;
+    appearance: none;
+}
+
+.youtnote-plugin__note-actions button > svg,
+.youtnote-plugin__plugin-container .youtnote-plugin__small-btn > svg,
+button.youtnote-plugin__add-btn > svg,
+.youtnote-plugin__mobile-save-btn > svg {
+    width: var(--icon-s, 16px);
+    height: var(--icon-s, 16px);
+    flex: 0 0 auto;
+}
+
+.is-mobile .youtnote-plugin__note-actions button > svg,
+.is-mobile .youtnote-plugin__plugin-container .youtnote-plugin__small-btn > svg,
+.is-mobile button.youtnote-plugin__add-btn > svg,
+.is-mobile .youtnote-plugin__mobile-save-btn > svg {
+    width: var(--icon-m, 20px);
+    height: var(--icon-m, 20px);
+}
+
 .youtnote-plugin__note-search-container {
     position: relative;
     display: flex;
@@ -2697,8 +2755,11 @@ button.youtnote-plugin__add-btn {
 /* ---------------------------------- */
 
 /* Remove default button height */
-/* Applies to all buttons except add video, add note and submit video url */
-.is-mobile .youtnote-plugin__plugin-container button:not(.youtnote-plugin__add-note-btn):not(.youtnote-plugin__add-video-submit){
+/* Applies to all buttons except add video, add note, submit video url and the
+   buttons of the search row: those are squares, and the explicit 36px height in
+   the tool row is the whole design (this rule outranks it by a `:not()` per
+   argument and was flattening every tool button to the height of its glyph). */
+.is-mobile .youtnote-plugin__plugin-container button:not(.youtnote-plugin__add-note-btn):not(.youtnote-plugin__add-video-submit):not(.youtnote-plugin__note-tool-btn){
     height: auto;
 }
 
