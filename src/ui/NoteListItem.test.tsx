@@ -165,6 +165,7 @@ function makeProps(overrides: Partial<NoteListItemProps> = {}): NoteListItemProp
         isActive: true,
         isPlaying: false,
         isEditing: false,
+        isAddingNote: false,
         editingTimestampId: null,
         editTimestampValue: '',
         timestampError: null,
@@ -482,5 +483,37 @@ describe('NoteListItem double click', () => {
         expect(props.onStartEdit).toHaveBeenCalledWith(props.note.id, props.note.bodyMarkdown);
         expect(props.onToggleExpand).not.toHaveBeenCalled();
         expect(removeAllRanges).toHaveBeenCalled();
+    });
+});
+
+describe('NoteListItem phone edit exits', () => {
+    /**
+     * Adding a note creates the row first, so cancelling would leave an empty
+     * row behind — the same thing "done" leaves when nothing was typed. One
+     * exit is the honest count there; rewriting an existing note keeps both,
+     * because cancel is the only way to leave the old text alone.
+     */
+    it('offers two exits when rewriting and one when adding', async () => {
+        const { Platform } = await import('obsidian') as unknown as { Platform: { isMobile: boolean } };
+        const previous = Platform.isMobile;
+        Platform.isMobile = true;
+        try {
+            const exits = (overrides: Partial<NoteListItemProps>) => {
+                const { tree } = renderNoteItem({ isEditing: true, ...overrides });
+                const labels: unknown[] = [];
+                walkVNodes(tree, vnode => {
+                    const className = vnode.props?.className;
+                    if (typeof className === 'string' && className.split(/\s+/).includes('youtnote-plugin__edit-action')) {
+                        labels.push(vnode.props?.['aria-label']);
+                    }
+                });
+                return labels;
+            };
+
+            expect(exits({ isAddingNote: false })).toEqual(['Cancel editing', 'Done editing']);
+            expect(exits({ isAddingNote: true })).toEqual(['Done editing']);
+        } finally {
+            Platform.isMobile = previous;
+        }
     });
 });

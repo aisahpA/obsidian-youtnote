@@ -114,6 +114,7 @@ export const NoteListItem: React.FC<NoteListItemProps> = React.memo(({
     isActive,
     isPlaying,
     isEditing,
+    isAddingNote,
     editingTimestampId,
     editTimestampValue,
     timestampError,
@@ -505,13 +506,19 @@ export const NoteListItem: React.FC<NoteListItemProps> = React.memo(({
                     menu, sitting on the line of the text being edited. */}
                 {isEditing && Platform.isMobile && (
                     <div className="youtnote-plugin__edit-actions">
-                        <button
-                            ref={cancelEditIconRef}
-                            type="button"
-                            className="youtnote-plugin__edit-action youtnote-plugin__edit-cancel"
-                            onClick={handleCancelClick}
-                            aria-label="Cancel editing"
-                        />
+                        {/* A brand new row is saved by leaving it; there is no
+                            original text to go back to, and cancelling leaves
+                            the (empty) row in place, so a second button would
+                            only offer the same thing twice. */}
+                        {!isAddingNote && (
+                            <button
+                                ref={cancelEditIconRef}
+                                type="button"
+                                className="youtnote-plugin__edit-action youtnote-plugin__edit-cancel"
+                                onClick={handleCancelClick}
+                                aria-label="Cancel editing"
+                            />
+                        )}
                         <button
                             ref={saveEditIconRef}
                             type="button"

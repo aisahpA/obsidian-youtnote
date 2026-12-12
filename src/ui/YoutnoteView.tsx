@@ -340,6 +340,13 @@ export const YoutubePluginView: React.FC<YoutubePluginViewProps> = ({
 
     // State for newly created note (to trigger scroll into view)
     const [newlyCreatedNoteId, setNewlyCreatedNoteId] = useState<NoteId | null>(null);
+    /**
+     * The row opened by "add note", as opposed to one the reader chose to
+     * rewrite. The add flow keeps the player on screen (the timestamp it
+     * records comes from the playhead, and cancel/done differ only in whether
+     * the body is written); rewriting an existing note hides it.
+     */
+    const [addedNoteId, setAddedNoteId] = useState<NoteId | null>(null);
     
     // State for editing note
     const [editingNoteId, setEditingNoteId] = useState<NoteId | null>(null);
@@ -1052,6 +1059,7 @@ export const YoutubePluginView: React.FC<YoutubePluginViewProps> = ({
                 offset: firstVisible.getBoundingClientRect().top - origin,
             }
             : null;
+        setAddedNoteId(null);
         setEditingNoteId(noteId);
         setEditNoteBody(body);
     };
@@ -1109,9 +1117,11 @@ export const YoutubePluginView: React.FC<YoutubePluginViewProps> = ({
             setEditTimestampValue('');
             setEditingTimestampId(newNoteId);
             pendingTimestampNoteRef.current = newNoteId;
+            setAddedNoteId(newNoteId);
             return;
         }
 
+        setAddedNoteId(newNoteId);
         setEditingNoteId(newNoteId);
         setEditNoteBody('');
     };
@@ -1144,6 +1154,7 @@ export const YoutubePluginView: React.FC<YoutubePluginViewProps> = ({
         // The new note is the row now; the one open before gives way
         setCurrentNoteId(newNoteId);
         if (isPinnedLayout) revealAfterEditRef.current = newNoteId;
+        setAddedNoteId(newNoteId);
         setEditingNoteId(newNoteId);
         setEditNoteBody('');
     };
@@ -1236,6 +1247,7 @@ export const YoutubePluginView: React.FC<YoutubePluginViewProps> = ({
                 .sort((a, b) => a.timestampSec - b.timestampSec);
             onUpdateNotes(newNotes);
             setCurrentNoteId(editingNoteId);
+            setAddedNoteId(null);
             setEditingNoteId(null);
             restoreEditScroll();
         }
@@ -1243,6 +1255,7 @@ export const YoutubePluginView: React.FC<YoutubePluginViewProps> = ({
 
     /** Leaves editing without writing: the original text stays untouched. */
     const cancelNoteEdit = useCallback(() => {
+        setAddedNoteId(null);
         setEditingNoteId(null);
         setEditNoteBody('');
         restoreEditScroll();
@@ -2194,6 +2207,8 @@ export const YoutubePluginView: React.FC<YoutubePluginViewProps> = ({
                     // While a note is being edited the player shrinks to a strip
                     // instead of being replaced by a second (reloading) copy.
                     'youtnote-plugin__focus-editing': isFocusEditing,
+                    // Adding a note keeps the player; rewriting one hides it.
+                    'youtnote-plugin__focus-adding': isFocusEditing && editingNoteId === addedNoteId,
                     // Full screen: the card keeps the view's top free (see the
                     // safe-area rules) instead of pinning to the very edge.
                     'youtnote-plugin__mobile-fullscreen': isFullscreenActive,
@@ -2439,6 +2454,7 @@ export const YoutubePluginView: React.FC<YoutubePluginViewProps> = ({
                             isActive={currentNoteId === note.id}
                             isPlaying={playingNoteId === note.id}
                             isEditing={!readOnly && editingNoteId === note.id}
+                            isAddingNote={note.id === addedNoteId}
                             readOnly={readOnly}
                             editingTimestampId={editingTimestampId}
                             editTimestampValue={editTimestampValue}

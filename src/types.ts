@@ -161,6 +161,13 @@ export interface NoteListItemProps {
     /** Derived from the playback position: this note's segment is on screen now. */
     isPlaying: boolean;
     isEditing: boolean;
+    /**
+     * This edit is the "add note" flow rather than a rewrite of an existing
+     * note. On a phone the two buttons differ only in whether the body is
+     * written — cancelling an add leaves the empty row behind either way — so
+     * the add flow offers one way out instead of two.
+     */
+    isAddingNote: boolean;
     editingTimestampId: NoteId | null;
     editTimestampValue: string;
     timestampError: string | null;

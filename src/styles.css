@@ -173,20 +173,35 @@ to avoid conflicts with other plugins */
 }
 
 
-/* Focus editing (mobile only): the note editor owns the screen and the player
-   that is already playing shrinks into a strip above it. The iframe is never
-   moved, so it does not reload and the video keeps its position and progress. */
+/* Focus editing (mobile only): the note editor owns the screen. Editing an
+   existing note hides the player outright — there is nothing to watch while
+   rewriting a note, and with the strip gone nothing on the page can slide
+   underneath it, so the frame is an ordinary scrolling page again. Adding a
+   note keeps the player (below), where the timestamp being recorded comes
+   from. The iframe is never moved, so it does not reload and the video keeps
+   its position and progress. */
 .is-mobile .youtnote-plugin__plugin-container.youtnote-plugin__focus-editing {
-    /* Keep the container scrollable. A fixed `overflow: hidden` frame could not
-       scroll the editor at all: a long note simply overflowed upward and the
-       beginning of it vanished under the player strip. Scrolling here (with the
-       strip sticky) is what keeps the caret visible above the keyboard. */
+    /* A plain scrolling page: the editor box grows with the note and the page
+       scrolls it. Earlier versions tried to hold the box at a measured height
+       and scroll the note inside it; on a phone that only produced a box that
+       jumped (the height was rewritten whenever the keyboard moved) and a note
+       whose first line could not be scrolled back to. */
     overflow-y: auto;
     overflow-x: hidden;
     padding: 0;
-    /* Do not let the browser drift this box while typing: revealEditor owns the
-       scroll position, and a second scrolling authority fights it. */
+    /* The keyboard covers the bottom of the screen without shrinking the
+       layout viewport, so the page could not scroll its own last lines above
+       the keys. ObsidianEditor.tsx writes the covered height here when the
+       keyboard opens. */
+    padding-bottom: var(--youtnote-keyboard-inset, 0);
     overscroll-behavior: contain;
+}
+
+/* The player is only part of the add flow, not of rewriting an existing note.
+   Same treatment as search folds it: out of the layout, still mounted, so the
+   iframe is never recreated and the playhead survives the edit. */
+.is-mobile .youtnote-plugin__plugin-container.youtnote-plugin__focus-editing:not(.youtnote-plugin__focus-adding) > .youtnote-plugin__player-card {
+    display: none;
 }
 
 .workspace-leaf-content.youtnote-plugin__mobile-fullscreen .youtnote-plugin__plugin-container.youtnote-plugin__focus-editing .youtnote-plugin__player-container,
@@ -275,7 +290,8 @@ to avoid conflicts with other plugins */
 }
 
 /* Only the note being edited takes part in the page: the cards above it are
-   gone from layout, so the editor's box starts directly under the strip. They
+   gone from layout, so the editor's box starts at the top of the pane (directly
+   under the player when there is one). They
    used to stay in flow, and then the page's own scroll height (and with it the
    pinned strip's travel limit) changed with whichever note was opened — which
    is why the strip sat a different distance from the editor every time.
@@ -286,18 +302,12 @@ to avoid conflicts with other plugins */
     display: none !important;
 }
 
-/* The editing note pins right under the strip. It stays put while the editor
-   scrolls on its own, so the distance between the strip and the first line is
-   a constant no matter where the page happens to be scrolled. Only the editing
-   card pins: an expanded-but-not-editing card is hidden above. */
+/* The editing card does not pin. It used to be `sticky` under the strip, but
+   the list it lives in holds nothing else while editing, so it had zero travel
+   and never actually stuck — the page just scrolled the whole card, which is
+   what the reader sees now that the page scrolls normally. */
 .is-mobile .youtnote-plugin__plugin-container.youtnote-plugin__focus-editing .youtnote-plugin__note-card.is-editing {
-    /* The row states set `position: relative`, and those selectors carry the
-       list's layout class, so matching them here is what lets the pin win. */
-    position: sticky;
-    /* The strip: 118px of video plus its 1px divider when the view is not full
-       screen, and the video's own 16:9 box when it is — the variable is
-       defined on the list below, for the layout the list actually has. */
-    top: var(--youtnote-focus-strip-top);
+    position: relative;
     background-color: var(--background-primary);
     /* No stretch of its own: a 40vh tail used to hold the editor open below the
        keyboard and to vary with the note count. */
@@ -305,20 +315,16 @@ to avoid conflicts with other plugins */
     min-height: 0;
 }
 
-/* The note being edited fills what the keyboard leaves and scrolls its own
-   content. Pinning the strip to a page-long scroll box was not enough: the
-   editor itself grew past the visible band and the band started above the
-   first line — a blank screen with the toolbar floating over it. */
 /* Only the list is a flow; the card keeps the two-column grid it reads in.
    Forcing the card to `flex-direction: column` turned its grid into rows, and
    the editor landed in the rail-sized first column — a 5px wide strip. */
 .is-mobile .youtnote-plugin__plugin-container.youtnote-plugin__focus-editing .youtnote-plugin__notes-list {
     display: flex;
     flex-direction: column;
-    /* The strip the editing card pins below: 118px of video plus its 1px
-       divider. The full-screen leaf overrides this with the video's own 16:9
-       box — defining it here keeps the list layout (not just the card one)
-       from pinning the card at `top: auto`, which left it unpinned entirely. */
+    /* Where the reading-mode list pins itself under the player strip: 118px of
+       video plus its 1px divider. The full-screen leaf overrides this with the
+       video's own 16:9 box. Editing does not use it any more — the editing card
+       is not sticky — but the list still pins to it when a note is open. */
     --youtnote-focus-strip-top: calc(118px + var(--border-width));
     /* The note states only for the card being edited: the rest of the list is
        out of the layout, and each leftover entry still added one row gap. */
@@ -348,9 +354,12 @@ to avoid conflicts with other plugins */
        the caret. A bare `min-height` left the chain at its 24px text height
        inside a 45vh frame — the frame was blank and dead to taps. */
     display: grid;
+    /* A floor, not a cap: a short note still gets a real tap target and the
+       CodeMirror chain a definite height, and a long one grows past the floor
+       and the page scrolls. The floor used to be the whole story (a measured
+       `--youtnote-edit-band` also capped it), which is what made the box jump
+       when the keyboard came and went. */
     grid-template-rows: minmax(45vh, max-content);
-    max-height: 55vh;
-    overflow: hidden;
 }
 
 /* The definite height continues down the chain; CodeMirror's own flex column
@@ -362,9 +371,24 @@ to avoid conflicts with other plugins */
 }
 
 .is-mobile .youtnote-plugin__plugin-container.youtnote-plugin__focus-editing .youtnote-plugin__obsidian-editor-container .cm-scroller {
-    max-height: calc(55vh - 16px);
-    overflow-y: auto;
-    overscroll-behavior: contain;
+    /* No height of its own: the page scrolls the note. A capped scroller is
+       what put the first line somewhere the page could not reach. */
+    max-height: none;
+    overflow: visible;
+    /* Android's classic scrollbars take about 13px off the scroller's width
+       while the text is still laid out to the full width. That left the note
+       13px wider than its box: a horizontal bar appeared under the last line
+       and every line's final character sat behind the vertical bar, so the
+       right edge read as a column of half-cut glyphs. Overlay scrollbars
+       (desktop, iOS) never showed it. Nothing is lost by hiding it — the
+       editor still scrolls by finger. */
+    scrollbar-width: none;
+}
+
+.is-mobile .youtnote-plugin__plugin-container.youtnote-plugin__focus-editing .youtnote-plugin__obsidian-editor-container .cm-scroller::-webkit-scrollbar {
+    width: 0;
+    height: 0;
+    display: none;
 }
 
 .youtnote-plugin__player-card {
@@ -1510,15 +1534,17 @@ button.youtnote-plugin__add-btn > svg,
 
 /* On a phone the edit buttons are the only way out of the editor: keep them at
    a comfortable size and give the glyphs room, instead of letting the narrow
-   pane squeeze them. */
+   pane squeeze them. 34px, not the 40px they carried: with the 48px finger
+   target below they still hit on the first tap, and at 22px the glyphs read as
+   the loudest thing on the line. */
 .is-mobile .youtnote-plugin__edit-action {
-    width: 40px;
-    height: 40px;
+    width: 34px;
+    height: 34px;
 }
 
 .is-mobile .youtnote-plugin__edit-action svg {
-    width: var(--icon-l, 22px);
-    height: var(--icon-l, 22px);
+    width: var(--icon-m, 18px);
+    height: var(--icon-m, 18px);
     flex: 0 0 auto;
 }
 
@@ -1526,6 +1552,56 @@ button.youtnote-plugin__add-btn > svg,
 .is-mobile .youtnote-plugin__notes-list.is-list .youtnote-plugin__note-card {
     padding-top: 6px;
     padding-bottom: 6px;
+}
+
+/* ---------------------------------------------------------------------------
+   Editing on a phone: one box, whatever layout the note was read in
+   The note being edited owns the screen, so the list/card distinction has
+   nothing left to decide there. Same frame (none — the accent panel is the only
+   one), same 8px inset, same timestamp pill, same gap under the head. A card
+   used to keep its own border and its 12px padding while a row kept neither, so
+   the same note edited differently depending on Settings → Note layout, and the
+   ✕/✓ landed a few pixels off. Every selector here out-specifies the card
+   layout's own rules rather than relying on source order.
+   --------------------------------------------------------------------------- */
+.is-mobile .youtnote-plugin__notes-list.is-list .youtnote-plugin__note-card.is-editing,
+.is-mobile .youtnote-plugin__notes-list.is-card .youtnote-plugin__note-card.is-editing {
+    padding: var(--size-4-2);
+    border-color: transparent;
+    background-color: transparent;
+}
+
+.is-mobile .youtnote-plugin__notes-list.is-list .youtnote-plugin__note-card.is-editing .youtnote-plugin__note-edit-head,
+.is-mobile .youtnote-plugin__notes-list.is-card .youtnote-plugin__note-card.is-editing .youtnote-plugin__note-edit-head {
+    margin-bottom: 0;
+    gap: var(--youtnote-note-ts-gap);
+    /* Not sticky any more. It was pinned under the player strip, but with the
+       player hidden while rewriting a note there is nothing above it to hide
+       under, and on a phone the pinned card has no travel inside its list (the
+       list holds only this card), so the pin never actually engaged. */
+    position: static;
+}
+
+/* The pill is the card layout's — main's padding and font — in both layouts:
+   while editing there is no column of numbers to line up with any more. */
+.is-mobile .youtnote-plugin__notes-list.is-list .youtnote-plugin__note-card.is-editing .youtnote-plugin__note-edit-head > .youtnote-plugin__timestamp,
+.is-mobile .youtnote-plugin__notes-list.is-card .youtnote-plugin__note-card.is-editing .youtnote-plugin__note-edit-head > .youtnote-plugin__timestamp {
+    min-width: 0;
+    min-height: 28px;
+    margin-top: 0;
+    padding: 0 10px 0 8px;
+    border-radius: var(--radius-s);
+    background-color: var(--background-primary);
+    font-family: var(--font-monospace);
+    font-size: var(--font-smaller);
+    font-weight: 400;
+    line-height: 1.3;
+    color: var(--text-normal);
+}
+
+.is-mobile .youtnote-plugin__notes-list.is-list .youtnote-plugin__note-card.is-editing .youtnote-plugin__note-body-zone,
+.is-mobile .youtnote-plugin__notes-list.is-card .youtnote-plugin__note-card.is-editing .youtnote-plugin__note-body-zone {
+    padding: 0 0 var(--size-4-1);
 }
 
 

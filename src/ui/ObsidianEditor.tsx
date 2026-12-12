@@ -31,12 +31,12 @@ function stickyStrip(scroller: HTMLElement | null): HTMLElement | null {
 }
 
 function revealEditor(el: HTMLElement, owner?: HTMLElement): void {
-    // On mobile the plugin container is its own scroll box
-    // (`.is-mobile .plugin-container { overflow-y: auto }`) and the player strip
-    // is position: sticky inside it, so the strip stays pinned at the top and
-    // the notes scroll *underneath* it. A sticky element still takes up its own
-    // space in the scroll content, so whatever covers the top of the screen is
-    // exactly how far the content has scrolled past the strip.
+    // On mobile the container used to be a scroll box of its own
+    // (`.is-mobile .plugin-container { overflow-y: auto }`) with the player
+    // strip pinned inside it. It is `overflow: hidden` while editing now, so
+    // the frame is normally not a scroll target at all and the editor scrolls
+    // itself; the measurement below still works for the layouts that do
+    // scroll, and `isScrollFrame` decides which of the two applies.
     const scroller = (owner ?? el).closest<HTMLElement>('.youtnote-plugin__plugin-container');
     const scrollTop = scroller?.scrollTop ?? 0;
     const strip = stickyStrip(scroller);
@@ -77,9 +77,16 @@ function revealEditor(el: HTMLElement, owner?: HTMLElement): void {
         return null;
     };
 
-    const target = scroller && scroller.scrollHeight > scroller.clientHeight
-        ? scroller
-        : firstScrollable(el);
+    // `overflow: hidden` still reports a scrollHeight bigger than its
+    // clientHeight, so the test has to be on the declared overflow too:
+    // scrolling a clipped frame does not reveal anything, it only shifts the
+    // note head up under the strip.
+    const isScrollFrame = (node: HTMLElement | null): node is HTMLElement =>
+        !!node
+        && node.scrollHeight > node.clientHeight
+        && /(auto|scroll)/.test(activeWindow.getComputedStyle(node).overflowY);
+
+    const target = isScrollFrame(scroller) ? scroller : firstScrollable(el);
     if (target) {
         // Scrolling up is clamped at the content top, so the header stays put.
         target.scrollBy({ top: delta });
@@ -289,22 +296,64 @@ export const ObsidianEditor: React.FC<ObsidianEditorProps> = ({ app, view, value
 
         // The keyboard covers the bottom of the screen on mobile: reveal again
         // once it is up, and again whenever the visual viewport shrinks.
-        const onKeyboardShow = () => revealEditor(container);
         const vv = activeWindow.visualViewport;
         const onViewportResize = () => revealEditor(container);
+
+        // Android opens the keyboard without shrinking the layout viewport, so
+        // the frame stays its full `innerHeight` tall and its bottom — the last
+        // lines of a long note — sits under the keys with no scroll left to
+        // reach it. Reserve exactly the covered height as bottom padding; the
+        // page's scroll range then ends at the keyboard's top edge.
+        //
+        // Only the keyboard moves this. An earlier version re-measured a height
+        // for the editor box on every visual-viewport event, which made the box
+        // jump while typing and could leave the note scrolled to its first
+        // line; a padding that changes only when the keyboard does cannot.
+        let inset = -1;
+        const reserveKeyboardSpace = () => {
+            if (!Platform.isMobile || !container.isConnected) return;
+            const root = container.closest<HTMLElement>('.youtnote-plugin__plugin-container');
+            if (!root) return;
+            const vvNow = activeWindow.visualViewport;
+            // Both terms are in layout-viewport coordinates, so the visual
+            // viewport's own offset has to be added back in.
+            const covered = vvNow
+                ? Math.round(activeWindow.innerHeight - (vvNow.height + vvNow.offsetTop))
+                : 0;
+            const next = covered > 40 ? covered : 0;
+            if (next === inset) return;
+            inset = next;
+            if (next) {
+                root.style.setProperty('--youtnote-keyboard-inset', `${next}px`);
+            } else {
+                root.style.removeProperty('--youtnote-keyboard-inset');
+            }
+        };
+
+        const onKeyboardShow = () => {
+            reserveKeyboardSpace();
+            revealEditor(container);
+        };
 
         if (Platform.isMobile) {
             activeWindow.addEventListener('keyboardDidShow', onKeyboardShow);
             activeWindow.addEventListener('keyboardDidHide', onKeyboardShow);
             vv?.addEventListener('resize', onViewportResize);
+            vv?.addEventListener('resize', reserveKeyboardSpace);
+            window.setTimeout(reserveKeyboardSpace, 0);
         }
 
         return () => {
             activeDocument.removeEventListener('selectionchange', onSelectionChange);
+            // The reserved space belongs to this edit only; left behind it would
+            // leave the reading page padded as if a keyboard were still open.
+            container.closest<HTMLElement>('.youtnote-plugin__plugin-container')
+                ?.style.removeProperty('--youtnote-keyboard-inset');
             if (Platform.isMobile) {
                 activeWindow.removeEventListener('keyboardDidShow', onKeyboardShow);
                 activeWindow.removeEventListener('keyboardDidHide', onKeyboardShow);
                 vv?.removeEventListener('resize', onViewportResize);
+                vv?.removeEventListener('resize', reserveKeyboardSpace);
 
                 if (view.activeEditor === controller) {
                     view.activeEditor = null;
