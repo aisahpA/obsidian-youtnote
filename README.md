@@ -18,9 +18,12 @@
 Take timestamped Markdown notes with live preview editing across multiple embedded YouTube videos, all inside a single Obsidian note. Download video transcripts and use **AI** to generate timestamped notes. Then, if you want, export everything back to clean Markdown. **Youtnote** keeps the video player and your research notes in lockstep so you never lose the context of what you were watching. Works on desktop and mobile.
 
 > [!NOTE]
-> **This is a fork of [khaldevmedia/obsidian-youtnote](https://github.com/khaldevmedia/obsidian-youtnote).** It carries work that hasn't been merged upstream yet (branch `dev`, current version **`2.1.1-dev.1`**) and is distributed through GitHub Releases for BRAT users — see [Installation](#installation). The upstream project remains the stable, community-published version.
+> **This is a fork of [khaldevmedia/obsidian-youtnote](https://github.com/khaldevmedia/obsidian-youtnote).** It carries work that hasn't been merged upstream yet and is distributed through GitHub Releases for BRAT users — see [Installation](#installation). The upstream project remains the stable, community-published version.
 
 ## Screenshots
+
+> [!NOTE]
+> These screenshots are from the upstream build and show the workflow only. This fork's notes pane, header row and timestamp styling differ in places — treat them as illustrative, not as a pixel-exact preview.
 
 #### Add videos by URL and add timestamped notes to them.
 
@@ -52,7 +55,7 @@ The shell is pinned at `https://aisahpa.github.io/obsidian-youtnote/ios-player-s
 
 ## Features
 - **Multi-video timeline**: Track any number of YouTube videos inside the same file, reorder them with drag & drop, and jump between them instantly.
-- **Timestamped note cards**: Click any note to seek the YouTube iframe to that second (with optional autoplay) or edit timestamps inline with validation.
+- **Timestamped note cards**: Click a note to expand or fold it, click its timestamp to seek the YouTube iframe to that second (with optional autoplay), or edit timestamps inline with validation.
 - **Native Obsidian Live Preview editor**: The note editor embeds Obsidian's own CM6 Live Preview, so hotkeys, themes, and plugins work exactly as you expect.
 - **Sticky player on phones**: Keep the video visible while scrolling through long note stacks thanks to the "pin on phone" option.
 - **Duplicate timestamp merging**: Clean up messy sessions by merging duplicate timestamps into a single consolidated note.
@@ -64,8 +67,8 @@ The shell is pinned at `https://aisahpa.github.io/obsidian-youtnote/ios-player-s
 - **URI scheme**: Let external tools (scripts, browser bookmarks, automation) add videos and notes to youtnotes in your vault via `obsidian://youtnote` URIs. Disabled by default. See the [URI Scheme Guide](docs/uri-scheme-guide.md).
 - **Video transcripts**: Fetch a video's YouTube captions into the youtnote (pick the caption track when several exist), browse them alongside the player, click a timestamp to seek, copy captions, edit caption text, and create notes directly from any caption. Each caption is stored on a plain, greppable line containing an HTML-comment timestamp and duration marker (`<!-- t=M:SS.mmm d=N -->`) followed by the caption text.
 - **AI-generated notes**: Optionally generate timestamped notes from a video's transcript using OpenAI, Anthropic, Google (Gemini), or a custom OpenAI-compatible endpoint. Configured API keys are stored in Obsidian Keychain (SecretStorage), not plugin data so they won't sync with your vault for security.
-- **Cards or list layout**: Shrink the note list to a compact list when a video has many notes, or keep the full cards. The choice is remembered per device.
-- **Copy notes as Markdown**: Right-click a note to edit it, copy it as Markdown (with a link back to the video or the exact timestamp), or delete it.
+- **Cards or list layout**: Shrink the note list to a compact list when a video has many notes, or keep the full cards (the default on a fresh install). The choice is remembered per device.
+- **Copy notes as Markdown**: Right-click a note to edit it, edit its timestamp, copy it as Markdown (with a link back to the video or the exact timestamp), or delete it.
 - **Mobile fullscreen**: Hide the note's title bar and navigation so long note stacks get the whole screen.
 - **Playing vs. selected**: The playback head marks what is actually playing and follows the video, while the selected video stays selected until you pick another.
 
@@ -76,7 +79,7 @@ The shell is pinned at `https://aisahpa.github.io/obsidian-youtnote/ios-player-s
 
 1. Install and enable the [BRAT](https://community.obsidian.md/plugins/obsidian42-brat) plugin.
 2. Run `BRAT: Add a beta plugin for testing` and enter `aisahpA/obsidian-youtnote`.
-3. BRAT installs the highest release, pre-releases included — you should see **`2.1.1-dev.1`**.
+3. BRAT installs the highest release, pre-releases included — that is the preview build described here.
 
 BRAT only writes `main.js`, `manifest.json`, and `styles.css`, so your existing settings are kept. **Don't uninstall the official version first** — this build uses the same plugin id (`youtnote`), so the files are simply replaced.
 
@@ -101,7 +104,7 @@ To go back to the upstream build, remove the plugin folder and install it again 
 3. **Select a video** to load it into the embedded iframe. Switching videos keeps the same player instance for smooth transitions.
 4. **Add notes** using the `+` (or keyboard shortcut): Youtnote auto-grabs the current playback time.
 5. **Edit in Live Preview** by double-clicking a note. Use the configured newline shortcut (`Enter` or `Shift+Enter`) to save.
-   - Click a note's body to show the whole note; click again to fold it back to two lines.
+   - Click a note to show the whole note; click again to fold it back to two lines.
    - The expand toggle in the notes header opens every visible note at once, and closes them all on the next click (it follows the search filter, so it only acts on what you can see).
 6. **Jump around** by clicking any timestamp: the player seeks (and optionally autoplays) to that moment.
 7. **Add a general note** using the note icon in the notes header, perfect for video summaries or context without a timestamp. One per video.
@@ -110,7 +113,7 @@ To go back to the upstream build, remove the plugin folder and install it again 
 10. **Generate notes with AI** using the bot button in the notes or transcript header (requires AI to be enabled in settings). All dialog fields are optional: add custom instructions, limit the maximum number of notes, and choose whether to add to or replace existing notes. While generating, a status row with a Cancel button lets you abort the request.
 11. **Export** single-video or full-note markdown via the header buttons.
 12. **Switch layouts** with the layout button in the notes header: cards for reading, list for scanning many notes. Each device remembers its own choice.
-13. **Right-click any note** for **Edit**, **Copy as Markdown**, or **Delete**.
+13. **Right-click any note** for **Edit**, **Edit timestamp**, **Copy as Markdown**, or **Delete**.
 14. **Go fullscreen on mobile** with the fullscreen button to reclaim the title bar and navigation space.
 
 ## Storage format
@@ -122,6 +125,7 @@ All options live under `Settings → Youtnote`; the autoplay toggles below sit i
 - **Pin video on phone**: Keep the iframe sticky while scrolling on mobile.
 - **Autoplay when jumping to a timestamp**: Start playing when you click a note or transcript timestamp while the video is paused. Off by default; a file saved with either older autoplay flag on keeps it on.
 - **Autoplay on video select**: Choose whether switching videos in the list starts playback. Adding a video never starts playback.
+- **Remember playback position**: Keep each video's playback position when switching videos in the same file.
 - **New line trigger**: Decide whether `Enter` or `Shift+Enter` inserts a newline vs. saves.
 - **Open exported file**: Automatically open the generated Markdown file in a new tab.
 - **Show note statistics**: Display total word/character counts in the note list header.
