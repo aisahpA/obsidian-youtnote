@@ -1143,6 +1143,13 @@ button.youtnote-plugin__add-btn > svg,
     /* Keep the reading measure readable when the pane is dragged wide */
     width: 100%;
     box-sizing: border-box;
+    /* A row is a two-column grid, and its timestamp column never shrinks, so the
+       text column is whatever the pane has left. On a pane this narrow that is
+       the difference between a note and a ribbon, so the list measures itself
+       and the rows stack below the width where the text column stops being a
+       comfortable measure (see the container query further down). */
+    container-type: inline-size;
+    container-name: youtnote-notes;
 }
 
 /* Transcript view */
@@ -1580,6 +1587,36 @@ button.youtnote-plugin__add-btn > svg,
 
 .is-mobile .youtnote-plugin__notes-list.is-list .youtnote-plugin__note-card.expanded .youtnote-plugin__markdown-note-body {
     margin-top: 0;
+}
+
+/* The same stack, chosen by the pane's own width instead of by platform: a
+   desktop window dragged narrow has the same problem a phone has, and the
+   phone rules above cannot see it. 400px is where the text column (pane minus
+   the pill column and the scrollbar gutter) drops under ~315px — a measure
+   that is still a paragraph, not a ribbon. Kept as a second rule rather than
+   replacing the phone block so a WebView without container queries keeps
+   stacking by platform alone. */
+@container youtnote-notes (max-width: 400px) {
+    .youtnote-plugin__notes-list.is-list .youtnote-plugin__note-card.expanded {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr);
+        row-gap: var(--size-4-1);
+    }
+
+    .youtnote-plugin__notes-list.is-list .youtnote-plugin__note-card.expanded > .youtnote-plugin__note-header {
+        grid-column: 1;
+        grid-row: 1;
+        margin-bottom: 0;
+    }
+
+    .youtnote-plugin__notes-list.is-list .youtnote-plugin__note-card.expanded > .youtnote-plugin__note-body-zone {
+        grid-column: 1;
+        grid-row: 2;
+    }
+
+    .youtnote-plugin__notes-list.is-list .youtnote-plugin__note-card.expanded .youtnote-plugin__markdown-note-body {
+        margin-top: 0;
+    }
 }
 
 /* ---------------------------------------------------------------------------
@@ -2738,14 +2775,13 @@ button.youtnote-plugin__add-btn {
    (more classes in the selector), and that is deliberate: the folded card and
    the editing card want different things from the same zone. */
 .youtnote-plugin__notes-list.is-card .youtnote-plugin__note-card:not(.is-editing) .youtnote-plugin__note-body-zone {
-    /* Two lines of text even when the note is one, as on main: the panel is a
-       fixed field for text, and a one-line note shrinking it made the card
-       look like it had lost something. Counted off the line height and the
-       folded line count, so changing either moves the floor with them. */
-    min-height: calc(
-        var(--youtnote-collapsed-lines) * var(--youtnote-note-line-height, 1.5) * 1em
-        + 2 * var(--size-4-3)
-    );
+    /* The panel is as tall as the note, not a fixed field: upstream kept a
+       two-line floor so a one-line note would not shrink its card, but a note
+       that is a single word is common (a timestamp plus "盐" or "杀敌人"), and
+       half a panel of white under it read as an empty card. The fold still cuts
+       long notes at the same two lines, so the tallest a card gets is unchanged
+       — only the short ones come down. */
+    min-height: 0;
     /* 12px block, not the 4px a row uses: a card's text sits inside a framed
        panel, and at 4px the frame at the top left the first line 8px from the
        border once the half-leading was counted — it read as text touching the
