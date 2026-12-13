@@ -149,19 +149,6 @@ export function parseJson3Transcript(json: unknown): TranscriptEntry[] {
     return entries;
 }
 
-/** Formats a caption timestamp for display as m:ss, or h:mm:ss when useHours is set. */
-export function formatTranscriptTimestamp(startMs: number, useHours: boolean): string {
-    const totalSec = Math.floor(startMs / 1000);
-    const h = Math.floor(totalSec / 3600);
-    const m = Math.floor((totalSec % 3600) / 60);
-    const s = totalSec % 60;
-    const pad = (num: number) => num.toString().padStart(2, '0');
-    if (useHours) {
-        return `${h}:${pad(m)}:${pad(s)}`;
-    }
-    return `${m}:${pad(s)}`;
-}
-
 export function formatCaptionFileTimestamp(startMs: number): string {
     const totalMs = Math.max(0, Math.round(startMs));
     const ms = totalMs % 1000;
@@ -239,14 +226,5 @@ export function findActiveCaptionIndex(entries: TranscriptEntry[], currentTimeMs
     }
 
     return candidate;
-}
-
-/** Captions should use hour format when the video or the last caption reaches 1h+. */
-export function transcriptUsesHours(entries: TranscriptEntry[], durationSec: number): boolean {
-    if (durationSec >= 3600) {
-        return true;
-    }
-    const last = entries[entries.length - 1];
-    return last !== undefined && last.startMs >= 3_600_000;
 }
 

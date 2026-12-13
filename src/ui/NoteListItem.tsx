@@ -2,7 +2,7 @@ import React, { useRef, useEffect } from 'react';
 import classNames from 'classnames';
 import { MarkdownRenderer, Component, setIcon, Menu, Platform } from 'obsidian';
 import { ObsidianEditor } from './ObsidianEditor';
-import { extractYouTubeId, formatNoteTimestamp, isSafeExternalUrl } from '../utils';
+import { extractYouTubeId, formatTimestamp, isSafeExternalUrl } from '../utils';
 import { ConfirmModal } from './MessageBoxes';
 import { showYoutnoteNotice } from '../notices';
 import { NoteListItemProps } from '../types';
@@ -201,7 +201,7 @@ export const NoteListItem: React.FC<NoteListItemProps> = React.memo(({
         // Editing a timestamp is still working on a row: say which row it is,
         // or the highlight can sit on a different note than the one changing.
         onSelect(note.id, note.timestampSec);
-        const formattedValue = formatNoteTimestamp(note.timestampSec);
+        const formattedValue = formatTimestamp(note.timestampSec);
         onStartTimestampEdit(note.id, formattedValue);
     };
 
@@ -236,7 +236,7 @@ export const NoteListItem: React.FC<NoteListItemProps> = React.memo(({
                     const timestampUrl = ytId
                         ? `https://youtu.be/${ytId}?t=${Math.floor(note.timestampSec)}`
                         : video.url;
-                    text = `[${formatNoteTimestamp(note.timestampSec)}](${timestampUrl})\n${note.bodyMarkdown}`;
+                    text = `[${formatTimestamp(note.timestampSec)}](${timestampUrl})\n${note.bodyMarkdown}`;
                 }
             }
             await navigator.clipboard.writeText(text);
@@ -294,7 +294,7 @@ export const NoteListItem: React.FC<NoteListItemProps> = React.memo(({
                     .setTitle('Edit timestamp')
                     .setIcon('clock')
                     .onClick(() => {
-                        const formattedValue = formatNoteTimestamp(note.timestampSec);
+                        const formattedValue = formatTimestamp(note.timestampSec);
                         onStartTimestampEdit(note.id, formattedValue);
                     });
             });
@@ -471,10 +471,10 @@ export const NoteListItem: React.FC<NoteListItemProps> = React.memo(({
             }}
             onDoubleClick={handleTimestampDoubleClick}
             aria-label={readOnly
-                ? `Play from ${formatNoteTimestamp(note.timestampSec)}`
-                : `Play from ${formatNoteTimestamp(note.timestampSec)} — double click to edit`}
+                ? `Play from ${formatTimestamp(note.timestampSec)}`
+                : `Play from ${formatTimestamp(note.timestampSec)} — double click to edit`}
         >
-            <span className="youtnote-plugin__timestamp-text">{formatNoteTimestamp(note.timestampSec)}</span>
+            <span className="youtnote-plugin__timestamp-text">{formatTimestamp(note.timestampSec)}</span>
         </span>
     );
 

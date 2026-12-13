@@ -5,12 +5,10 @@ import {
     extractCaptionTracks,
     findActiveCaptionIndex,
     formatCaptionFileTimestamp,
-    formatTranscriptTimestamp,
     getPlayabilityError,
     parseCaptionFileTimestamp,
     parseJson3Transcript,
     sortCaptionTracks,
-    transcriptUsesHours,
 } from './transcript';
 
 // Trimmed from a real InnerTube player response (video aircAruvnKk)
@@ -224,18 +222,6 @@ describe('parseJson3Transcript', () => {
     });
 });
 
-describe('formatTranscriptTimestamp', () => {
-    it('formats m:ss when not using hours', () => {
-        expect(formatTranscriptTimestamp(5000, false)).toBe('0:05');
-        expect(formatTranscriptTimestamp(115125, false)).toBe('1:55');
-    });
-
-    it('formats h:mm:ss when using hours', () => {
-        expect(formatTranscriptTimestamp(3725125, true)).toBe('1:02:05');
-        expect(formatTranscriptTimestamp(5000, true)).toBe('0:00:05');
-    });
-});
-
 describe('formatCaptionFileTimestamp', () => {
     it('uses the compact clock style for whole-second values', () => {
         expect(formatCaptionFileTimestamp(5000)).toBe('5');
@@ -326,18 +312,3 @@ describe('findActiveCaptionIndex', () => {
     });
 });
 
-describe('transcriptUsesHours', () => {
-    it('is true when the video duration is an hour or more', () => {
-        expect(transcriptUsesHours([], 3600)).toBe(true);
-        expect(transcriptUsesHours([{ startMs: 5000, text: 'x' }], 4000)).toBe(true);
-    });
-
-    it('is true when the last caption reaches an hour or more', () => {
-        expect(transcriptUsesHours([{ startMs: 3_700_000, text: 'x' }], 0)).toBe(true);
-    });
-
-    it('is false for short videos and transcripts', () => {
-        expect(transcriptUsesHours([{ startMs: 100_000, text: 'x' }], 300)).toBe(false);
-        expect(transcriptUsesHours([], 0)).toBe(false);
-    });
-});

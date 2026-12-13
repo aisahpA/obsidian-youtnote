@@ -305,7 +305,7 @@ describe('NoteListItem copy action', () => {
         await flushPromises();
 
         expect(stopPropagation).toHaveBeenCalled();
-        expect(writeText).toHaveBeenCalledWith(`[02:05](https://youtu.be/${YT_ID}?t=125)\n${body}`);
+        expect(writeText).toHaveBeenCalledWith(`[2:05](https://youtu.be/${YT_ID}?t=125)\n${body}`);
         expect(showYoutnoteNotice).toHaveBeenCalledTimes(1);
     });
 
@@ -352,7 +352,7 @@ describe('NoteListItem copy action', () => {
         invokeClick(copyActionButton(tree));
         await flushPromises();
 
-        expect(writeText).toHaveBeenCalledWith(`[00:30](${url})\n# Heading\n\nSome **markdown** body`);
+        expect(writeText).toHaveBeenCalledWith(`[0:30](${url})\n# Heading\n\nSome **markdown** body`);
     });
 
     it('copies only the body when no video is available', async () => {
@@ -426,7 +426,7 @@ describe('NoteListItem copy action', () => {
         invokeClick(copyActionButton(tree));
         await flushPromises();
 
-        expect(writeText).toHaveBeenCalledWith(`[02:05](https://youtu.be/${YT_ID}?t=125)\n${body}`);
+        expect(writeText).toHaveBeenCalledWith(`[2:05](https://youtu.be/${YT_ID}?t=125)\n${body}`);
         expect(showYoutnoteNotice).toHaveBeenCalledTimes(1);
     });
 
@@ -445,7 +445,7 @@ describe('NoteListItem copy action', () => {
         menu.items[0]?.click();
         await flushPromises();
 
-        expect(writeText).toHaveBeenCalledWith(`[02:05](https://youtu.be/${YT_ID}?t=125)\n${body}`);
+        expect(writeText).toHaveBeenCalledWith(`[2:05](https://youtu.be/${YT_ID}?t=125)\n${body}`);
     });
 
     it('lights the row before its menu opens, so the menu is about a named row', () => {

@@ -17,9 +17,7 @@ import { getAINoteGenerationSetupError } from '../ai/registry';
 import { showYoutnoteNotice } from '../notices';
 import { YoutubePluginViewProps } from '../types';
 import {
-    findActiveCaptionIndex,
-    formatTranscriptTimestamp,
-    transcriptUsesHours
+    findActiveCaptionIndex
 } from '../transcript';
 import {
     compareNotes,
@@ -28,7 +26,7 @@ import {
     parseTimestampInput,
     calculateTotalWords,
     calculateTotalCharacters,
-    formatSecondsToDisplay
+    formatTimestamp
 } from '../utils';
 
 
@@ -195,7 +193,7 @@ export const YoutubePluginView: React.FC<YoutubePluginViewProps> = ({
             if (note.bodyMarkdown.toLowerCase().includes(q)) return true;
             const isGeneral = note.isGeneral === true || note.timestampSec === -1;
             if (isGeneral) return false;
-            return formatSecondsToDisplay(note.timestampSec, maxDuration).toLowerCase().includes(q);
+            return formatTimestamp(note.timestampSec).toLowerCase().includes(q);
         });
     }, [activeVideoNotes, searchQuery, maxDuration]);
 
@@ -227,17 +225,18 @@ export const YoutubePluginView: React.FC<YoutubePluginViewProps> = ({
         }
         return candidate?.id ?? null;
     }, [playheadSec, activeVideoTimestampedNotes]);
-    const transcriptUseHours = transcriptUsesHours(activeTranscript, maxDuration);
     const filteredTranscript = useMemo(() => {
         const q = searchQuery.trim().toLowerCase();
         return activeTranscript
             .map((entry, index) => ({
                 entry,
                 index,
-                display: formatTranscriptTimestamp(entry.startMs, transcriptUseHours),
+                // One clock for the whole interface: the caption reads like the
+                // note that was made from it, and like what the search indexes.
+                display: formatTimestamp(entry.startMs / 1000),
             }))
             .filter(item => !q || item.entry.text.toLowerCase().includes(q) || item.display.includes(q));
-    }, [activeTranscript, searchQuery, transcriptUseHours]);
+    }, [activeTranscript, searchQuery]);
 
     const iframeRef = useRef<HTMLIFrameElement>(null);
     const playerAdapterRef = useRef<YouTubeIframeAdapter | null>(null);
@@ -1383,7 +1382,7 @@ export const YoutubePluginView: React.FC<YoutubePluginViewProps> = ({
         }
 
         const formattedTimestamps = duplicateGroups
-            .map(group => formatSecondsToDisplay(group.primary.timestampSec, activeVideo?.durationSec || 0));
+            .map(group => formatTimestamp(group.primary.timestampSec));
         const timestampSummary = formattedTimestamps.length
             ? `: ${formattedTimestamps.map(ts => `(${ts})`).join(', ')}`
             : '';

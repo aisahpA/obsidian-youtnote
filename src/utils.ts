@@ -46,12 +46,20 @@ export function formatSecondsToDisplay(seconds: number, durationSec: number = 0)
 
 
 /**
- * Timestamp form for the note cards only: `00:00` under an hour, `0:00:00`
- * from an hour on. The split follows the note's own position, not the video
- * length, so the same moment always reads the same way. Files and AI output
- * keep `formatSecondsToDisplay`, which is what the parser and anchors expect.
+ * The one timestamp form the interface shows: notes, captions, search and the
+ * dialogs that name a moment all read the same way.
+ *
+ * `0:07` under a minute, `5:30` under ten, `59:59` under an hour, `1:00:00`
+ * from an hour on. Minutes are never padded — the leading zero cost a digit of
+ * width in every row and told the reader nothing — while seconds always are,
+ * because a timestamp is read as a clock. The format follows the timestamp
+ * itself, not the video's length: the same moment reads the same on every
+ * video, and a two-hour video does not turn a five-second note into `0:00:05`.
+ *
+ * Files and AI output keep `formatSecondsToDisplay`: that form is part of the
+ * markdown the parser and the anchors expect.
  */
-export function formatNoteTimestamp(seconds: number): string {
+export function formatTimestamp(seconds: number): string {
     const total = Math.max(0, Math.floor(seconds));
     const h = Math.floor(total / 3600);
     const m = Math.floor((total % 3600) / 60);
@@ -60,7 +68,7 @@ export function formatNoteTimestamp(seconds: number): string {
     if (h > 0) {
         return `${h}:${pad(m)}:${pad(s)}`;
     }
-    return `${pad(m)}:${pad(s)}`;
+    return `${m}:${pad(s)}`;
 }
 
 const YOUTUBE_HOSTS = new Set([
