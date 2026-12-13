@@ -197,7 +197,7 @@ export const YoutubePluginView: React.FC<YoutubePluginViewProps> = ({
             if (isGeneral) return false;
             return formatTimestamp(note.timestampSec).toLowerCase().includes(q);
         });
-    }, [activeVideoNotes, searchQuery, maxDuration]);
+    }, [activeVideoNotes, searchQuery]);
 
     const activeVideoStats = useMemo(() => {
         const noteBodies = activeVideoNotes.map(n => n.bodyMarkdown);
@@ -249,6 +249,8 @@ export const YoutubePluginView: React.FC<YoutubePluginViewProps> = ({
     const adapterIframeRef = useRef<HTMLIFrameElement | null>(null);
     const videoListRef = useRef<HTMLDivElement>(null);
     const transcriptListRef = useRef<HTMLDivElement>(null);
+    // Pending animation frame for the coalesced scroll measurement below.
+    const transcriptScrollFrameRef = useRef<number | null>(null);
     const exportButtonRef = useRef<HTMLButtonElement>(null);
     const exportAllButtonRef = useRef<HTMLButtonElement>(null);
     const mergeNotesButtonRef = useRef<HTMLButtonElement>(null);
@@ -1700,6 +1702,30 @@ export const YoutubePluginView: React.FC<YoutubePluginViewProps> = ({
         );
     }, [isMobile, showTranscript, hasTranscript, filteredTranscript.length, isFetchingTranscript, isPinnedLayout]);
 
+    // Scroll fires in bursts (wheel, touch, inertial scrolling). Coalesce the
+    // measurement into one animation frame so a burst costs one layout read
+    // instead of one per event; hosts without requestAnimationFrame (the unit
+    // tests run without a window) keep the direct, synchronous call.
+    const runTranscriptScrollUpdate = useStableCallback(updateTranscriptScrollTopVisibility);
+    const handleTranscriptScroll = useStableCallback(() => {
+        if (transcriptScrollFrameRef.current !== null) return;
+        if (typeof window === 'undefined' || typeof window.requestAnimationFrame !== 'function') {
+            runTranscriptScrollUpdate();
+            return;
+        }
+        transcriptScrollFrameRef.current = window.requestAnimationFrame(() => {
+            transcriptScrollFrameRef.current = null;
+            runTranscriptScrollUpdate();
+        });
+    });
+    useEffect(() => () => {
+        if (transcriptScrollFrameRef.current === null) return;
+        if (typeof window !== 'undefined' && typeof window.cancelAnimationFrame === 'function') {
+            window.cancelAnimationFrame(transcriptScrollFrameRef.current);
+        }
+        transcriptScrollFrameRef.current = null;
+    }, []);
+
     useEffect(() => {
         updateTranscriptScrollTopVisibility();
         const container = containerRef.current;
@@ -2240,7 +2266,7 @@ export const YoutubePluginView: React.FC<YoutubePluginViewProps> = ({
             )}
             <div
                 ref={containerRef}
-                onScroll={updateTranscriptScrollTopVisibility}
+                onScroll={handleTranscriptScroll}
                 className={classNames('youtnote-plugin__plugin-container', {
                     'youtnote-plugin__iframe-sticky': isPinnedLayout,
                     'youtnote-plugin__is-resizing': isResizing,

@@ -106,7 +106,7 @@ export const VideoListItem: React.FC<VideoListItemProps> = React.memo(({
             onContextMenu={handleContextMenu}
         >
             {!readOnly && <span ref={handleIconRef} className="youtnote-plugin__drag-handle"></span>}
-            {video.thumbnail && <img src={video.thumbnail} alt={video.title} />}
+            {video.thumbnail && <img src={video.thumbnail} alt={video.title} loading="lazy" decoding="async" />}
             <span className="youtnote-plugin__video-title">{video.title || video.url}</span>
             <button
                 ref={copyIconRef}

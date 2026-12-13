@@ -747,6 +747,31 @@ describe('transcript back-to-top button', () => {
         expect(collectByClass(getTree(), SCROLL_TOP_BTN)).toHaveLength(0);
     });
 
+    it('coalesces a scroll burst into one measured frame', () => {
+        const frames: FrameRequestCallback[] = [];
+        vi.stubGlobal('window', {
+            requestAnimationFrame: (cb: FrameRequestCallback) => {
+                frames.push(cb);
+                return frames.length;
+            },
+            cancelAnimationFrame: () => undefined,
+        });
+        try {
+            const { getTree, rerender } = transcriptSetup();
+            attachFakes(getTree(), makeContainerFake({ scrollTop: 400 }), makeHeaderFake({ top: -60, bottom: -20, height: 40 }));
+            fireScroll(getTree());
+            fireScroll(getTree());
+            // Both events landed while the first frame was still pending.
+            expect(frames).toHaveLength(1);
+            expect(collectByClass(getTree(), SCROLL_TOP_BTN)).toHaveLength(0);
+            frames[0](0);
+            rerender();
+            expect(collectByClass(getTree(), SCROLL_TOP_BTN)).toHaveLength(1);
+        } finally {
+            vi.unstubAllGlobals();
+        }
+    });
+
     it('never appears in notes mode', () => {
         Platform.isMobile = true;
         const { props } = makeProps({ videos: [videoWithTranscript()], notes: [] });
