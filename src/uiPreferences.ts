@@ -21,42 +21,35 @@
  * `timeline` (rows over a vertical spine) and the old `compact` one-liner were
  * retired into `list`: they differed only in the spine and a few paddings,
  * which made three names for one reading surface and three places to fix a bug.
+ *
+ * A device that has never chosen starts on `card`, the layout a note is read
+ * in; the list is the one-tap answer for a video with many notes.
  */
 export type NoteStyle = 'list' | 'card';
 
-/** The order the style button walks: rows → boxes → rows. */
-export const NOTE_STYLES: readonly NoteStyle[] = ['list', 'card'];
+/** The order the style button walks: cards → list → cards. */
+export const NOTE_STYLES: readonly NoteStyle[] = ['card', 'list'];
 
 export interface UiPreferences {
 	style: NoteStyle;
 }
 
 export const DEFAULT_UI_PREFERENCES: UiPreferences = {
-	style: 'list',
+	style: 'card',
 };
 
 const STORAGE_KEY = 'youtnote-ui-preferences';
 
 /**
- * Maps a style saved by an older build onto the value that replaced it.
- *
- * Both retired layouts were rows: `timeline` sat on a spine, `compact` was the
- * same row squeezed to one line, and `list` is that row without the spine. A
- * stored value must land on `list` rather than fall through to the default —
- * a device the user had set to `compact` should not come back as `card`.
+ * Mirrors the persisted shape so a value written by an older or a broken build
+ * cannot reach the UI as an unknown string.
  */
 function mergeStyle(raw: unknown): NoteStyle {
 	if (raw === 'list' || raw === 'card') return raw;
-	if (raw === 'timeline' || raw === 'compact') return 'list';
 	return DEFAULT_UI_PREFERENCES.style;
 }
 
-/**
- * Mirrors the persisted shape so a value written by an older or a broken build
- * cannot reach the UI as an unknown string. A stored `density` from an older
- * build is ignored: the list now folds to two lines and expands to the whole
- * note, and how much an open note shows is not a preference any more.
- */
+/** Only `style` is a preference; anything else a stored entry carries is dropped. */
 export function mergeUiPreferences(raw: unknown): UiPreferences {
 	const source = raw && typeof raw === 'object' ? raw as Record<string, unknown> : {};
 	return {

@@ -11,17 +11,16 @@ import {
 } from './uiPreferences';
 
 describe('mergeUiPreferences', () => {
-	it('defaults an absent or unusable value', () => {
+	it('starts a device that never chose on the cards', () => {
+		expect(DEFAULT_UI_PREFERENCES.style).toBe('card');
 		expect(mergeUiPreferences(undefined)).toEqual(DEFAULT_UI_PREFERENCES);
 		expect(mergeUiPreferences('nonsense')).toEqual(DEFAULT_UI_PREFERENCES);
-		expect(mergeUiPreferences({ style: 'grid' })).toEqual(DEFAULT_UI_PREFERENCES);
+		expect(mergeUiPreferences({})).toEqual(DEFAULT_UI_PREFERENCES);
 	});
 
-	it('ignores a stored density from an older build', () => {
-		// Density is no longer a preference: a folded row is two lines, an open
-		// one is the whole note. The old key must not bring a third state back.
+	it('drops anything an entry carries besides the layout', () => {
 		expect(mergeUiPreferences({ density: 'full', style: 'card' })).toEqual({ style: 'card' });
-		expect(mergeUiPreferences({ density: 'one-line' })).toEqual({ style: 'list' });
+		expect(mergeUiPreferences({ density: 'one-line' })).toEqual(DEFAULT_UI_PREFERENCES);
 	});
 
 	it('accepts each of the two list layouts', () => {
@@ -29,12 +28,10 @@ describe('mergeUiPreferences', () => {
 		expect(mergeUiPreferences({ style: 'card' }).style).toBe('card');
 	});
 
-	it('retires the row styles into the list layout', () => {
-		// `timeline` and `compact` were both rows; a device set to either must
-		// come back as a row, not fall through to the default (which may change).
-		expect(mergeUiPreferences({ style: 'timeline' }).style).toBe('list');
-		expect(mergeUiPreferences({ style: 'compact' }).style).toBe('list');
-		expect(mergeUiPreferences({ style: 'compact', density: 'full' }).style).toBe('list');
+	it('falls back to the default for an unknown layout', () => {
+		expect(mergeUiPreferences({ style: 'timeline' }).style).toBe('card');
+		expect(mergeUiPreferences({ style: 'compact' }).style).toBe('card');
+		expect(mergeUiPreferences({ style: 'grid' }).style).toBe('card');
 	});
 });
 
