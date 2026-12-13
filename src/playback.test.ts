@@ -1,8 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
-import { PlaybackPositionMemory, isPlayerPlaying, seekToSelection } from './playback';
+import { PlaybackPositionMemory, findPlayingNoteId, isPlayerPlaying, seekToSelection } from './playback';
 import type { PlaybackPositionSource } from './playback';
 import type { YouTubeIframeAdapter } from './PlayerAdapter';
-import type { PluginSettings } from './types';
+import type { Note, NoteId, PluginSettings, VideoId } from './types';
 
 type AdapterStub = Pick<YouTubeIframeAdapter, 'seek' | 'play' | 'seekAndPause'>;
 type AutoplayFlags = Pick<PluginSettings, 'autoplayOnNoteSelect'>;
@@ -259,5 +259,72 @@ describe('PlaybackPositionMemory', () => {
         const source = makeSource();
         memory.startTracking(source, 'ytA');
         expect(source.listenerCount()).toBe(0);
+    });
+});
+
+function timestampedNote(id: string, timestampSec: number): Note {
+    return {
+        id: id as NoteId,
+        videoId: 'v1' as VideoId,
+        timestampSec,
+        bodyMarkdown: '',
+        createdAt: '2026-01-01T00:00:00.000Z',
+        updatedAt: '2026-01-01T00:00:00.000Z',
+    };
+}
+
+/** The earlier implementation: one pass over the sorted list. */
+function scanPlayingNoteId(notes: readonly Note[], playheadSec: number): NoteId | null {
+    let candidate: Note | null = null;
+    for (const entry of notes) {
+        if (entry.timestampSec <= playheadSec) candidate = entry;
+    }
+    return candidate?.id ?? null;
+}
+
+describe('findPlayingNoteId', () => {
+    const notes = [
+        timestampedNote('n-a', 10),
+        timestampedNote('n-b', 60),
+        timestampedNote('n-c', 120),
+    ];
+
+    it('picks the note exactly at the playhead', () => {
+        expect(findPlayingNoteId(notes, 60)).toBe('n-b');
+    });
+
+    it('keeps the previous note between two notes', () => {
+        expect(findPlayingNoteId(notes, 61)).toBe('n-b');
+        expect(findPlayingNoteId(notes, 119.999)).toBe('n-b');
+    });
+
+    it('returns null before the first note', () => {
+        expect(findPlayingNoteId(notes, 0)).toBeNull();
+        expect(findPlayingNoteId(notes, 9.999)).toBeNull();
+    });
+
+    it('returns the last note after the end', () => {
+        expect(findPlayingNoteId(notes, 121)).toBe('n-c');
+        expect(findPlayingNoteId(notes, 9_999)).toBe('n-c');
+    });
+
+    it('returns null for an empty list', () => {
+        expect(findPlayingNoteId([], 42)).toBeNull();
+    });
+
+    it('resolves ties to the later note, like the scan', () => {
+        const tied = [
+            timestampedNote('first', 60),
+            timestampedNote('second', 60),
+            timestampedNote('third', 60),
+        ];
+        expect(findPlayingNoteId(tied, 60)).toBe('third');
+    });
+
+    it('agrees with the scan on a long list', () => {
+        const many = Array.from({ length: 4_000 }, (_, index) => timestampedNote(`n-${index}`, index * 3));
+        for (let playhead = -5; playhead < 12_010; playhead += 97) {
+            expect(findPlayingNoteId(many, playhead)).toBe(scanPlayingNoteId(many, playhead));
+        }
     });
 });

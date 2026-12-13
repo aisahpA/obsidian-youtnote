@@ -1167,6 +1167,55 @@ describe('transcript back-to-top hidden during caption editing', () => {
 
 });
 
+describe('note row handler identity', () => {
+    beforeEach(resetTestState);
+
+    /**
+     * The rows are `React.memo`ized, and that only buys anything when their
+     * props keep identity between renders. Before this guard every handler was
+     * a fresh closure (inline arrows or plain functions from the view), so one
+     * row expanding — or the playhead moving to the next note — re-rendered the
+     * whole list. These props are the ones the stable wrappers cover.
+     */
+    function collectNoteItems(node: unknown, found: VNodeLike[] = [], seen = new Set<unknown>()): VNodeLike[] {
+        if (Array.isArray(node)) {
+            for (const child of node) collectNoteItems(child, found, seen);
+            return found;
+        }
+        if (!node || typeof node !== 'object' || seen.has(node)) return found;
+        seen.add(node);
+        const vnode = node as VNodeLike;
+        if (typeof vnode.props?.onToggleExpand === 'function' && typeof vnode.props?.onSeek === 'function') {
+            found.push(vnode);
+            return found;
+        }
+        const own = vnode.props as unknown as { children?: unknown };
+        return collectNoteItems(own?.children, found, seen);
+    }
+
+    it('hands memoized note rows the same handlers on every render', () => {
+        const { props } = makeProps({
+            notes: [makeNote({ id: 'n1' as Note['id'] }), makeNote({ id: 'n2' as Note['id'] })],
+        });
+
+        const first = collectNoteItems(renderView(props));
+        const second = collectNoteItems(renderView(props));
+
+        expect(first).toHaveLength(2);
+        expect(second).toHaveLength(2);
+        first.forEach((row, index) => {
+            const next = second[index];
+            for (const prop of [
+                'onToggleExpand', 'onSeek', 'onMenuOpened', 'onSelect', 'onStartEdit',
+                'onSaveEdit', 'onCancelEdit', 'onStartTimestampEdit', 'onSaveTimestampEdit',
+                'onCancelTimestampEdit', 'onTimestampChange', 'onDelete',
+            ]) {
+                expect(next.props?.[prop]).toBe(row.props?.[prop]);
+            }
+        });
+    });
+});
+
 describe('note card hot zones', () => {
     beforeEach(resetTestState);
 
@@ -1343,7 +1392,7 @@ describe('note card hot zones', () => {
         expect(typeof item.props!.onSaveEdit).toBe('function');
     });
 
-    it('marks exactly the note the playhead has reached as playing', () => {
+    it('starts with no note marked as playing', () => {
         const notes = [
             makeNote({ id: 'n-a' as Note['id'], timestampSec: 10 }),
             makeNote({ id: 'n-b' as Note['id'], timestampSec: 60 }),
@@ -1352,7 +1401,8 @@ describe('note card hot zones', () => {
         const { props } = makeProps({ notes });
         const tree = renderView(props);
 
-        // playhead 60s: the 10s note is done, the 60s one is current, 120 not yet
+        // No playback position has arrived yet, so every row is neutral. Which
+        // note is playing once ticks arrive is findPlayingNoteId's own test.
         const items: VNodeLike[] = [];
         const collect = (node: unknown) => {
             if (Array.isArray(node)) { node.forEach(collect); return; }
@@ -1364,7 +1414,7 @@ describe('note card hot zones', () => {
         collect(tree);
         expect(items).toHaveLength(3);
         const playing = items.filter(i => i.props!.isPlaying === true);
-        expect(playing.length).toBeLessThanOrEqual(1);
+        expect(playing).toHaveLength(0);
     });
 });
 

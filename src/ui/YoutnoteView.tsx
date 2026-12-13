@@ -4,7 +4,7 @@ import { requestUrl, setIcon, Platform } from 'obsidian';
 import Sortable, { SortableEvent } from 'sortablejs';
 import { YouTubeIframeAdapter } from '../PlayerAdapter';
 import { DEFAULT_IOS_SHELL_URL } from '../constants';
-import { PlaybackPositionMemory, isPlayerPlaying, seekToSelection } from '../playback';
+import { PlaybackPositionMemory, findPlayingNoteId, isPlayerPlaying, seekToSelection } from '../playback';
 import { VideoId, NoteId, Video, Note, TranscriptEntry } from '../types';
 import type { VideoSelectionRequest } from '../types';
 import { FULLSCREEN_ICONS, STYLE_ICONS, STYLE_LABELS, cycleNoteStyle, loadMobileFullscreen, loadUiPreferences, saveMobileFullscreen, saveUiPreferences } from '../uiPreferences';
@@ -12,6 +12,7 @@ import type { UiPreferences } from '../uiPreferences';
 import { VideoListItem } from './VideoListItem';
 import { NoteListItem } from './NoteListItem';
 import { TranscriptListItem } from './TranscriptListItem';
+import { useStableCallback } from './useStableCallback';
 import { AlertModal, AIGenerationModal, ConfirmModal, MISSING_AI_API_KEY_MESSAGE, showAISetupModal } from './MessageBoxes';
 import { getAINoteGenerationSetupError } from '../ai/registry';
 import { showYoutnoteNotice } from '../notices';
@@ -29,7 +30,8 @@ import {
     formatTimestamp
 } from '../utils';
 
-
+/** Stable no-op: `onMenuOpened` used to be a fresh arrow in every row render. */
+const NOOP = () => {};
 
 function useTranscriptFloatingButton(icon: string) {
     const pointerStartedRef = useRef(false);
@@ -215,16 +217,20 @@ export const YoutubePluginView: React.FC<YoutubePluginViewProps> = ({
      * selection: it is the last timestamped note at or before the playhead, and
      * it only runs while the video is actually going. Clicking a note never
      * changes it, so reading a note and playing a note never fight each other.
+     *
+     * The sync below runs on every 250ms tick, but only writes this state when
+     * the playhead crosses into a different note: while two ticks land on the
+     * same note React sees an unchanged value and skips the render, so steady
+     * playback costs no renders at all.
      */
-    const [playheadSec, setPlayheadSec] = useState<number | null>(null);
-    const playingNoteId = useMemo(() => {
-        if (playheadSec === null) return null;
-        let candidate: Note | null = null;
-        for (const note of activeVideoTimestampedNotes) {
-            if (note.timestampSec <= playheadSec) candidate = note;
-        }
-        return candidate?.id ?? null;
-    }, [playheadSec, activeVideoTimestampedNotes]);
+    const [playingNoteId, setPlayingNoteId] = useState<NoteId | null>(null);
+    // The sync below is subscribed once per video, so it reads the current note
+    // list through a ref: adding or editing a note must not re-subscribe to the
+    // player, and the boundary check needs the list as it is at tick time.
+    const timestampedNotesRef = useRef<readonly Note[]>(activeVideoTimestampedNotes);
+    useEffect(() => {
+        timestampedNotesRef.current = activeVideoTimestampedNotes;
+    });
     const filteredTranscript = useMemo(() => {
         const q = searchQuery.trim().toLowerCase();
         return activeTranscript
@@ -929,7 +935,10 @@ export const YoutubePluginView: React.FC<YoutubePluginViewProps> = ({
                 if (!isActive) return;
                 // A paused player keeps its position but plays nothing: no note
                 // is "being played" then, and the list goes back to neutral.
-                setPlayheadSec(state === YT_STATE_PLAYING ? currentTime : null);
+                // Same note as the previous tick => same value => no render.
+                setPlayingNoteId(state === YT_STATE_PLAYING
+                    ? findPlayingNoteId(timestampedNotesRef.current, currentTime)
+                    : null);
             });
         };
 
@@ -1259,6 +1268,12 @@ export const YoutubePluginView: React.FC<YoutubePluginViewProps> = ({
         setEditNoteBody('');
         restoreEditScroll();
     }, [restoreEditScroll]);
+
+    /** Timestamp block: opening the inline editor is row-local state, no seek. */
+    const handleStartTimestampEdit = (noteId: NoteId, value: string) => {
+        setEditingTimestampId(noteId);
+        setEditTimestampValue(value);
+    };
 
     const handleTimestampChange = (value: string) => {
         setEditTimestampValue(value);
@@ -1595,6 +1610,33 @@ export const YoutubePluginView: React.FC<YoutubePluginViewProps> = ({
     }, [activeTranscript, activeVideoId, onUpdateVideos, readOnly, renderMutationGuard, view]);
 
     const handleCancelTranscriptEdit = useCallback(() => setEditingTranscriptIndex(null), []);
+
+    // P2: the note, video and caption rows are memoized, but their handlers
+    // used to be re-created on every render (inline arrows and plain closures),
+    // so any one-row change re-rendered the whole list. These wrappers keep the
+    // prop identities stable while still running the newest closure, which is
+    // what lets `React.memo` skip untouched rows.
+    const onVideoSelect = useStableCallback(handleVideoSelect);
+    const onVideoDelete = useStableCallback(deleteVideo);
+    const onNoteToggleExpand = useStableCallback(handleNoteToggleExpand);
+    // `onSeek` / `onSaveTimestampEdit` must stay void-returning: the lazy
+    // reader below runs the promise, the row only reports the gesture.
+    const onNoteSeek = useStableCallback((noteId: NoteId, timestampSec: number) => {
+        void handleNoteSeek(noteId, timestampSec);
+    });
+    const onNoteSelect = useStableCallback(handleNoteSelect);
+    const onNoteStartEdit = useStableCallback(handleStartEdit);
+    const onNoteSaveEdit = useStableCallback(saveNoteEdit);
+    const onNoteCancelEdit = useStableCallback(cancelNoteEdit);
+    const onNoteStartTimestampEdit = useStableCallback(handleStartTimestampEdit);
+    const onNoteSaveTimestampEdit = useStableCallback((noteId: NoteId) => {
+        void saveTimestampEdit(noteId);
+    });
+    const onNoteCancelTimestampEdit = useStableCallback(cancelTimestampEdit);
+    const onNoteTimestampChange = useStableCallback(handleTimestampChange);
+    const onNoteDelete = useStableCallback(deleteNote);
+    const onTranscriptCreateNote = useStableCallback(handleCreateNoteFromCaption);
+    const onTranscriptSaveEdit = useStableCallback(handleSaveTranscriptEdit);
 
     const centerTranscriptCaption = useCallback((index: number, behavior: ScrollBehavior) => {
         const list = transcriptListRef.current;
@@ -2247,8 +2289,8 @@ export const YoutubePluginView: React.FC<YoutubePluginViewProps> = ({
                             video={v}
                             isActive={activeVideoId === v.id}
                             readOnly={readOnly}
-                            onSelect={handleVideoSelect}
-                            onDelete={deleteVideo}
+                            onSelect={onVideoSelect}
+                            onDelete={onVideoDelete}
                         />
                     ))}
                 </div>
@@ -2408,9 +2450,9 @@ export const YoutubePluginView: React.FC<YoutubePluginViewProps> = ({
                                     readOnly={readOnly}
                                     onSeek={handleTranscriptSeek}
                                     onCopy={handleCopyCaptionClick}
-                                    onCreateNote={handleCreateNoteFromCaption}
+                                    onCreateNote={onTranscriptCreateNote}
                                     onStartEdit={setEditingTranscriptIndex}
-                                    onSaveEdit={handleSaveTranscriptEdit}
+                                    onSaveEdit={onTranscriptSaveEdit}
                                     onCancelEdit={handleCancelTranscriptEdit}
                                 />
                             ))
@@ -2462,19 +2504,19 @@ export const YoutubePluginView: React.FC<YoutubePluginViewProps> = ({
                             maxDuration={activeVideo?.durationSec || 0}
                             newLineTrigger={settings.newLineTrigger}
                             isGeneral={note.isGeneral === true || note.timestampSec === -1}
-                            onToggleExpand={handleNoteToggleExpand}
-                            onSeek={(noteId, ts) => { void handleNoteSeek(noteId, ts); }}
-                            onMenuOpened={() => {}}
-                            onSelect={(noteId) => { handleNoteSelect(noteId); }}
-                            onStartEdit={(noteId, body) => { handleStartEdit(noteId, body); }}
-                            onSaveEdit={saveNoteEdit}
-                            onCancelEdit={cancelNoteEdit}
+                            onToggleExpand={onNoteToggleExpand}
+                            onSeek={onNoteSeek}
+                            onMenuOpened={NOOP}
+                            onSelect={onNoteSelect}
+                            onStartEdit={onNoteStartEdit}
+                            onSaveEdit={onNoteSaveEdit}
+                            onCancelEdit={onNoteCancelEdit}
                             onBodyChange={setEditNoteBody}
-                            onStartTimestampEdit={(noteId, value) => { setEditingTimestampId(noteId); setEditTimestampValue(value); }}
-                            onSaveTimestampEdit={(noteId) => { void saveTimestampEdit(noteId); }}
-                            onCancelTimestampEdit={cancelTimestampEdit}
-                            onTimestampChange={handleTimestampChange}
-                            onDelete={deleteNote}
+                            onStartTimestampEdit={onNoteStartTimestampEdit}
+                            onSaveTimestampEdit={onNoteSaveTimestampEdit}
+                            onCancelTimestampEdit={onNoteCancelTimestampEdit}
+                            onTimestampChange={onNoteTimestampChange}
+                            onDelete={onNoteDelete}
                         />
                         </div>
                     ))}

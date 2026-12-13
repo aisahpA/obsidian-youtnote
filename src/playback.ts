@@ -1,5 +1,5 @@
 import type { YouTubeIframeAdapter } from './PlayerAdapter';
-import type { PluginSettings } from './types';
+import type { Note, NoteId, PluginSettings } from './types';
 
 /** YouTube player states that mean "sound is coming out": playing and buffering. */
 const YT_STATE_PLAYING = 1;
@@ -24,6 +24,32 @@ export async function isPlayerPlaying(
     } catch {
         return false;
     }
+}
+
+/**
+ * The note the playhead has reached: the last timestamped note at or before
+ * `playheadSec`.
+ *
+ * Callers pass the active video's timestamped notes, which `compareNotes` has
+ * already sorted ascending by timestamp (the general note sorts first and is
+ * filtered out before this runs), so this binary-searches instead of walking
+ * the whole list on every playback tick. Ties resolve to the later note, which
+ * is what the linear scan this replaced did.
+ */
+export function findPlayingNoteId(notes: readonly Note[], playheadSec: number): NoteId | null {
+    let lo = 0;
+    let hi = notes.length - 1;
+    let candidate: Note | null = null;
+    while (lo <= hi) {
+        const mid = (lo + hi) >> 1;
+        if (notes[mid].timestampSec <= playheadSec) {
+            candidate = notes[mid];
+            lo = mid + 1;
+        } else {
+            hi = mid - 1;
+        }
+    }
+    return candidate?.id ?? null;
 }
 
 /**
