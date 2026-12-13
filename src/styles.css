@@ -1554,6 +1554,34 @@ button.youtnote-plugin__add-btn > svg,
     padding-bottom: 6px;
 }
 
+/* An open row on a phone: the timestamp on its own line, the note across the
+   row's full width underneath. Side by side, the timestamp column keeps the
+   pill's width all the way down a long body — a twenty-line note was read in a
+   column 70px narrower than the pane, and the empty part of that column under
+   the pill looked like a gap pushing the text right. The editor on a phone is
+   already these two bands, so opening and editing a note now share one shape;
+   the note's own 6px drop (it centres on the pill in a row) goes with it. */
+.is-mobile .youtnote-plugin__notes-list.is-list .youtnote-plugin__note-card.expanded {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    row-gap: var(--size-4-1);
+}
+
+.is-mobile .youtnote-plugin__notes-list.is-list .youtnote-plugin__note-card.expanded > .youtnote-plugin__note-header {
+    grid-column: 1;
+    grid-row: 1;
+    margin-bottom: 0;
+}
+
+.is-mobile .youtnote-plugin__notes-list.is-list .youtnote-plugin__note-card.expanded > .youtnote-plugin__note-body-zone {
+    grid-column: 1;
+    grid-row: 2;
+}
+
+.is-mobile .youtnote-plugin__notes-list.is-list .youtnote-plugin__note-card.expanded .youtnote-plugin__markdown-note-body {
+    margin-top: 0;
+}
+
 /* ---------------------------------------------------------------------------
    Editing on a phone: one box, whatever layout the note was read in
    The note being edited owns the screen, so the list/card distinction has
@@ -2014,6 +2042,23 @@ button.youtnote-plugin__add-btn > svg,
     content: none;
 }
 
+/* A folded preview is two lines of text, not the opening of a document: a
+   heading inside it renders at the body's size with a bold weight, so every
+   line box the clamp counts is the same height and the cut lands on a whole
+   line. Open notes keep their headings. */
+.youtnote-plugin__note-card.is-reading:not(.expanded) .youtnote-plugin__markdown-note-body :is(h1, h2, h3, h4, h5, h6) {
+    font-size: inherit;
+    font-weight: 600;
+    line-height: inherit;
+    margin: 0;
+}
+
+/* The same for list items: their spacing would make the last counted line
+   taller than the ones the clamp measured. */
+.youtnote-plugin__note-card.is-reading:not(.expanded) .youtnote-plugin__markdown-note-body li {
+    margin: 0;
+}
+
 .youtnote-plugin__note-card.is-reading:not(.expanded) .youtnote-plugin__note-body {
     text-overflow: ellipsis;
 }
@@ -2059,10 +2104,13 @@ button.youtnote-plugin__add-btn > svg,
        line-clamp route silently shows the full note. The fixed 2-line height
        plus overflow:hidden is what actually clips it here, and it also keeps
        a card the same height from preview to edit mode. */
-    /* Collapsed preview is two lines (see the clamp above). This is a floor of
-       one line only: a 3em floor held every note at two lines and, because the
-       clamp above is a -webkit-box that the app's Chromium ignores, nothing was
-       ever actually cut off. */
+    /* Collapsed preview: a floor of one line only — a 3em floor held every
+       note at two lines. The cut itself is the clamp's job: it does bite (the
+       body's content box is trimmed to the clamp height), and `overflow:
+       hidden` keeps the rest out. The one thing it cannot absorb is padding on
+       this element: the clip happens at the padding edge, so a padded body
+       paints half of the next line. Rows have no padding here; a card moved its
+       panel out to the zone for exactly this reason. */
     min-height: 1.5em;
     cursor: var(--cursor-link);
     /* Handle very long words that would overflow */
@@ -2571,7 +2619,12 @@ button.youtnote-plugin__add-btn {
     flex-direction: column;
     align-items: stretch;
     row-gap: 0;
-    padding: var(--size-4-3);
+    /* 8px above the pill, 12px round the rest: the band above the panel is
+       the card's top inset plus the pill's own row plus the gap down to the
+       panel, and 12+28+8 read as a header bar on a card whose whole point was
+       to put the timestamp on one small line. The pill keeps its height; only
+       the space it sits in shrinks (see the header's margin below). */
+    padding: var(--size-4-2) var(--size-4-3) var(--size-4-3);
     background-color: var(--background-secondary);
     /* Same frame the row carries, just coloured in: the switch between the two
        layouts recolours it instead of growing it, so nothing fades in. */
@@ -2621,7 +2674,10 @@ button.youtnote-plugin__add-btn {
     display: flex;
     align-items: center;
     gap: var(--size-4-2);
-    margin-bottom: var(--size-4-2);
+    /* 4px, not 8: the row the pill sits in is already 28px of control, and the
+       gap under it is what made the timestamp line look like a band of its
+       own. The pill is untouched — its height is the control's, not the row's. */
+    margin-bottom: var(--size-4-1);
     font-size: var(--font-text-size);
     font-weight: 600;
     color: var(--text-normal);
@@ -2672,27 +2728,60 @@ button.youtnote-plugin__add-btn {
     margin-top: 0;
 }
 
-.youtnote-plugin__notes-list.is-card .youtnote-plugin__note-card .youtnote-plugin__markdown-note-body {
-    /* Two lines tall even when the note is one, as on main: the panel is a
+/* The panel belongs to the zone, not to the text. The fold is a line clamp: it
+   trims the body's content box, but `overflow: hidden` clips at the padding
+   edge, so a padded body let the next line paint half-way into the panel —
+   the smudged half line under every folded card. The zone carries the fill,
+   the padding and the two-line floor; the body stays flush inside it.
+
+   This outranks the `padding: 0` the card's plain-flow rule sets further down
+   (more classes in the selector), and that is deliberate: the folded card and
+   the editing card want different things from the same zone. */
+.youtnote-plugin__notes-list.is-card .youtnote-plugin__note-card:not(.is-editing) .youtnote-plugin__note-body-zone {
+    /* Two lines of text even when the note is one, as on main: the panel is a
        fixed field for text, and a one-line note shrinking it made the card
-       look like it had lost something. A row keeps the 1.5em floor instead —
-       there a two-line floor made every short row look like it hid text. */
-    min-height: 3em;
-    /* 12px, not the 4px a row uses: a card's text sits inside a framed panel,
-       and at 4px the frame at the top left the first line 8px from the border
-       once the half-leading was counted — it read as text touching the frame.
-       12px puts the glyphs 16px in, the panel looks even top and bottom, and
-       nothing else moves (the first paragraph's margin is already zero). */
-    padding-block: var(--size-4-3);
-    padding-inline: var(--size-4-2);
+       look like it had lost something. Counted off the line height and the
+       folded line count, so changing either moves the floor with them. */
+    min-height: calc(
+        var(--youtnote-collapsed-lines) * var(--youtnote-note-line-height, 1.5) * 1em
+        + 2 * var(--size-4-3)
+    );
+    /* 12px block, not the 4px a row uses: a card's text sits inside a framed
+       panel, and at 4px the frame at the top left the first line 8px from the
+       border once the half-leading was counted — it read as text touching the
+       frame. 12px puts the glyphs 16px in and the panel looks even top and
+       bottom. 8px inline keeps the words 20px in from the card's frame. */
+    padding: var(--size-4-3) var(--size-4-2);
     border-radius: var(--radius-m);
     background-color: var(--background-primary);
+}
+
+/* A general note is a tinted banner: it keeps the 20px side margins that make
+   it read as one, and the panel still belongs to the zone. */
+.youtnote-plugin__notes-list.is-card .youtnote-plugin__note-card.youtnote-plugin__general-note:not(.is-editing) .youtnote-plugin__note-body-zone {
+    padding-inline: 20px;
+}
+
+/* Flush inside the panel: the padding that drew the frame now lives on the
+   zone above, and nothing may sit between the clamp and its cut. */
+.youtnote-plugin__notes-list.is-card .youtnote-plugin__note-card .youtnote-plugin__markdown-note-body {
+    min-height: 0;
+    padding: 0;
+    border-radius: 0;
+    background-color: transparent;
 }
 
 /* A card's folded text keeps the roomier leading of the panel; the list
    layout's 1.35 is a row's, not a card's. */
 .youtnote-plugin__notes-list.is-card .youtnote-plugin__note-card:not(.expanded) .youtnote-plugin__markdown-note-body {
     line-height: 1.5;
+}
+
+/* Folded block spacing, as a row has it: the clamp counts line boxes, and a
+   heading's or a paragraph's margin makes the last visible line taller than
+   the ones the count was made of — the cut then lands on a half line. */
+.youtnote-plugin__notes-list.is-card .youtnote-plugin__note-card:not(.expanded) .youtnote-plugin__markdown-note-body > * {
+    margin: 0;
 }
 
 /* The editor is the same framed panel on both layouts, so nothing is left to
