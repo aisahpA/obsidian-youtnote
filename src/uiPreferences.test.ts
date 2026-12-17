@@ -1,4 +1,5 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
+import type { App } from 'obsidian';
 import {
 	DEFAULT_UI_PREFERENCES,
 	NOTE_STYLES,
@@ -9,6 +10,17 @@ import {
 	saveMobileFullscreen,
 	saveUiPreferences,
 } from './uiPreferences';
+
+type StorageApp = Pick<App, 'loadLocalStorage' | 'saveLocalStorage'>;
+
+function makeStorageApp() {
+	const memory = new Map<string, unknown>();
+	const app: StorageApp = {
+		loadLocalStorage: (key) => memory.get(key) ?? null,
+		saveLocalStorage: (key, data) => { memory.set(key, data); },
+	};
+	return { app, memory };
+}
 
 describe('mergeUiPreferences', () => {
 	it('starts a device that never chose on the cards', () => {
@@ -49,75 +61,64 @@ describe('cycleNoteStyle', () => {
 });
 
 describe('ui preference storage', () => {
-	// The test environment has no localStorage; a tiny stand-in is enough to
-	// prove the module writes, reads, and survives a corrupt entry.
-	const memory = new Map<string, string>();
+	let app: StorageApp;
+	let memory: Map<string, unknown>;
 
 	beforeEach(() => {
-		memory.clear();
-		vi.stubGlobal('localStorage', {
-			getItem: (key: string) => memory.get(key) ?? null,
-			setItem: (key: string, value: string) => { memory.set(key, value); },
-			removeItem: (key: string) => { memory.delete(key); },
-			clear: () => { memory.clear(); },
-		});
+		({ app, memory } = makeStorageApp());
 	});
 
-	afterEach(() => {
-		vi.unstubAllGlobals();
-	});
-
-	it('round-trips through localStorage', () => {
-		saveUiPreferences({ style: 'card' });
-		expect(loadUiPreferences()).toEqual({ style: 'card' });
+	it('round-trips through the app local storage', () => {
+		saveUiPreferences(app, { style: 'list' });
+		expect(loadUiPreferences(app)).toEqual({ style: 'list' });
 	});
 
 	it('falls back to the defaults for a corrupt entry', () => {
-		localStorage.setItem('youtnote-ui-preferences', '{not json');
-		expect(loadUiPreferences()).toEqual(DEFAULT_UI_PREFERENCES);
+		memory.set('youtnote-ui-preferences', '{not json');
+		expect(loadUiPreferences(app)).toEqual(DEFAULT_UI_PREFERENCES);
+	});
+
+	it('falls back to the defaults when local storage is unusable', () => {
+		const unavailable: StorageApp = {
+			loadLocalStorage: () => { throw new Error('storage disabled'); },
+			saveLocalStorage: () => { throw new Error('storage disabled'); },
+		};
+		expect(loadUiPreferences(unavailable)).toEqual(DEFAULT_UI_PREFERENCES);
+		expect(() => saveUiPreferences(unavailable, { style: 'list' })).not.toThrow();
 	});
 });
 describe('mobile full screen storage', () => {
-	const memory = new Map<string, string>();
+	let app: StorageApp;
+	let memory: Map<string, unknown>;
 
 	beforeEach(() => {
-		memory.clear();
-		vi.stubGlobal('localStorage', {
-			getItem: (key: string) => memory.get(key) ?? null,
-			setItem: (key: string, value: string) => { memory.set(key, value); },
-			removeItem: (key: string) => { memory.delete(key); },
-			clear: () => { memory.clear(); },
-		});
-	});
-
-	afterEach(() => {
-		vi.unstubAllGlobals();
+		({ app, memory } = makeStorageApp());
 	});
 
 	it('is off on a device that has never used it', () => {
-		expect(loadMobileFullscreen()).toBe(false);
+		expect(loadMobileFullscreen(app)).toBe(false);
 	});
 
 	it('round-trips both values', () => {
-		saveMobileFullscreen(true);
-		expect(loadMobileFullscreen()).toBe(true);
-		saveMobileFullscreen(false);
-		expect(loadMobileFullscreen()).toBe(false);
+		saveMobileFullscreen(app, true);
+		expect(loadMobileFullscreen(app)).toBe(true);
+		saveMobileFullscreen(app, false);
+		expect(loadMobileFullscreen(app)).toBe(false);
 	});
 
-	it('reads anything that is not the stored true as off', () => {
-		// A build that wrote another shape must not open the view into a mode
-		// its button is not showing.
-		vi.stubGlobal('localStorage', {
-			getItem: () => 'yes',
-			setItem: () => undefined,
-		});
-		expect(loadMobileFullscreen()).toBe(false);
+	it('reads anything that is not a stored boolean as off', () => {
+		for (const value of ['yes', 'true', 1, null]) {
+			memory.set('youtnote-plugin__mobile-fullscreen', value);
+			expect(loadMobileFullscreen(app)).toBe(false);
+		}
 	});
 
-	it('stays off when storage is missing', () => {
-		vi.unstubAllGlobals();
-		expect(loadMobileFullscreen()).toBe(false);
-		expect(() => saveMobileFullscreen(true)).not.toThrow();
+	it('stays off when local storage is unusable', () => {
+		const unavailable: StorageApp = {
+			loadLocalStorage: () => { throw new Error('storage disabled'); },
+			saveLocalStorage: () => { throw new Error('storage disabled'); },
+		};
+		expect(loadMobileFullscreen(unavailable)).toBe(false);
+		expect(() => saveMobileFullscreen(unavailable, true)).not.toThrow();
 	});
 });

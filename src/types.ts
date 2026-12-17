@@ -49,8 +49,6 @@ declare module 'obsidian' {
     interface App {
         commands: { executeCommandById(id: string): void };
         mobileToolbar?: { update(): void };
-        loadLocalStorage(key: string): string | null;
-        saveLocalStorage(key: string, value: string): void;
         embedRegistry?: {
             embedByExtension: {
                 md: (context: EmbedContext, file: null, path: string) => MarkdownEmbedInstance;

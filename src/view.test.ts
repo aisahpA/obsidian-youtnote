@@ -446,6 +446,8 @@ function makeFixture() {
         vault,
         workspace,
         secretStorage: { getSecret: vi.fn(() => null) },
+        loadLocalStorage: vi.fn(() => null),
+        saveLocalStorage: vi.fn(),
     };
     const leaf = unsafeCast<WorkspaceLeaf>({
         id: 'leaf-1',

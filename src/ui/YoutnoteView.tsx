@@ -346,9 +346,9 @@ export const YoutubePluginView: React.FC<YoutubePluginViewProps> = ({
     // State for active/highlighted note (last note that triggered a seek)
     // Missing values fall back to the per-device defaults so an embedder that
     // has not been updated yet still renders a usable list.
-    const uiPreferences: UiPreferences = uiPreferencesProp ?? loadUiPreferences();
+    const uiPreferences: UiPreferences = uiPreferencesProp ?? loadUiPreferences(app);
     const onChangeUiPreferences = onChangeUiPreferencesProp ?? ((next: UiPreferences) => {
-        saveUiPreferences(next);
+        saveUiPreferences(app, next);
     });
 
     // State for newly created note (to trigger scroll into view)
@@ -514,7 +514,7 @@ export const YoutubePluginView: React.FC<YoutubePluginViewProps> = ({
      * layout: the unpinned layout still gives way to a video at the top, it
      * just does not stay there on its own.
      */
-    const [isMobileFullscreen, setIsMobileFullscreen] = useState<boolean>(() => loadMobileFullscreen());
+    const [isMobileFullscreen, setIsMobileFullscreen] = useState<boolean>(() => loadMobileFullscreen(app));
     const showFullscreenToggle = isMobile;
     // A remembered full screen means nothing without a video on screen: with
     // no button left there would be no way back to the chrome.
@@ -544,8 +544,8 @@ export const YoutubePluginView: React.FC<YoutubePluginViewProps> = ({
     const toggleMobileFullscreen = useCallback(() => {
         const next = !isMobileFullscreen;
         setIsMobileFullscreen(next);
-        saveMobileFullscreen(next);
-    }, [isMobileFullscreen]);
+        saveMobileFullscreen(app, next);
+    }, [app, isMobileFullscreen]);
     
     // Video embedding blocked message
     const EMBEDDING_BLOCKED_TITLE = 'Video cannot be played in Obsidian'
@@ -603,11 +603,11 @@ export const YoutubePluginView: React.FC<YoutubePluginViewProps> = ({
 
         const loadStoredPaneWidth = () => {
             try {
-                const savedWidth = app.loadLocalStorage(paneWidthStorageKey);
+                const savedWidth: unknown = app.loadLocalStorage(paneWidthStorageKey);
                 if (!isMounted) {
                     return;
                 }
-                if (savedWidth) {
+                if (typeof savedWidth === 'string' && savedWidth) {
                     const parsedWidth = Number.parseFloat(savedWidth);
                     if (!Number.isNaN(parsedWidth)) {
                         setLeftPaneWidth(parsedWidth);

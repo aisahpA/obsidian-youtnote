@@ -253,7 +253,7 @@ interface ViewProps {
     notes: Note[];
     activeVideoId: VideoId | null;
     settings: PluginSettings;
-    app: { loadLocalStorage: () => null };
+    app: { loadLocalStorage: () => null; saveLocalStorage: (key: string, data: unknown) => void };
     view: { getMutationGuard: () => () => boolean; videos: Video[]; notes: Note[] };
     [key: string]: unknown;
 }
@@ -270,7 +270,7 @@ function makeProps(overrides: {
         notes: [],
         activeVideoId: overrides.activeVideoId === undefined ? VID_A : overrides.activeVideoId,
         settings: overrides.settings ?? makeSettings(),
-        app: { loadLocalStorage: () => null },
+        app: { loadLocalStorage: () => null, saveLocalStorage: () => undefined },
         view: { getMutationGuard: () => () => true, videos, notes: [] },
         videoTaskState: { transcriptPhase: null, aiPhase: null },
         videoSelectionRequest: null,

@@ -70,8 +70,8 @@ export class YoutnoteView extends TextFileView {
     activeVideoId: VideoId | null = null;
     videoSelectionRequest: VideoSelectionRequest | null = null;
     private selectionSequence = 0;
-    /** Presentation of the notes list: per device, never written to data.json. */
-    private uiPreferences: UiPreferences = loadUiPreferences();
+    /** Presentation of the notes list: stored in local storage, never written to data.json. */
+    private uiPreferences: UiPreferences;
     private document: YoutnoteDocument | null = null;
     private writeMode: YoutnoteWriteMode = 'blocked';
     private latestSource = '';
@@ -108,6 +108,7 @@ export class YoutnoteView extends TextFileView {
     constructor(leaf: WorkspaceLeaf, plugin: YoutnotePlugin) {
         super(leaf);
         this.plugin = plugin;
+        this.uiPreferences = loadUiPreferences(this.app);
     }
 
     getViewType() { return VIEW_TYPE; }
@@ -706,7 +707,7 @@ export class YoutnoteView extends TextFileView {
      */
     handleChangeUiPreferences = (next: UiPreferences) => {
         this.uiPreferences = next;
-        saveUiPreferences(next);
+        saveUiPreferences(this.app, next);
         this.render();
     };
 

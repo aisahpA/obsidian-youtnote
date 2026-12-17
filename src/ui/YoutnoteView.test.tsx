@@ -4,30 +4,15 @@ import type { Note, Video } from '../types';
 import { calculateTotalWords, calculateTotalCharacters } from '../utils';
 import { isPlayerPlaying, seekToSelection } from '../playback';
 
-/**
- * The harness has no localStorage (uiPreferences falls back to "remember
- * nothing" there). A tiny in-memory one, wired up before the first import of
- * the module under test, lets the per-device preferences be exercised.
- */
-const memoryStorage = (() => {
-    const map = new Map<string, string>();
+/** In-memory stand-in for the App's local storage. */
+const appStorage = (() => {
+    const map = new Map<string, unknown>();
     return {
-        getItem: (k: string) => (map.has(k) ? map.get(k)! : null),
-        setItem: (k: string, v: string) => { map.set(k, String(v)); },
-        removeItem: (k: string) => { map.delete(k); },
+        loadLocalStorage: (key: string) => map.get(key) ?? null,
+        saveLocalStorage: (key: string, data: unknown) => { map.set(key, data); },
         clear: () => map.clear(),
-        get length() { return map.size; },
-        key: (i: number) => Array.from(map.keys())[i] ?? null,
     };
 })();
-// Node environment here: no window, so the shim goes on the global the module
-// reads. Not vi.stubGlobal: vitest unstubs those between files, which would
-// hand back the undefined global for every later case in this file.
-// eslint-comments cannot disable the rule, and `window` does not exist in this
-// Node environment, so the shim is reached through the documented global the
-// module itself reads rather than through a bare identifier.
-const nodeScope = globalThis as unknown as { localStorage?: Storage };
-if (!nodeScope.localStorage) nodeScope.localStorage = memoryStorage;
 
 vi.mock('react', async (importOriginal) => {
     const actual = await importOriginal<typeof import('react')>();
@@ -166,7 +151,7 @@ function makeProps(overrides: {
     const onUpdateNotes = vi.fn();
     const onToggleNoteLayout = vi.fn();
     const props = {
-        app: {},
+        app: appStorage,
         view: { getMutationGuard: () => () => true, videos: overrides.videos ?? [makeVideo()] },
         settings: { showNoteStats: overrides.showNoteStats ?? false, ...(overrides.settings ?? {}) },
         videos: overrides.videos ?? [makeVideo()],
@@ -273,7 +258,7 @@ function resetTestState() {
     hooks.refs.length = 0;
     hooks.refCursor = 0;
     Platform.isMobile = false;
-    memoryStorage.removeItem('youtnote-plugin__mobile-fullscreen');
+    appStorage.clear();
 }
 
 describe('merge duplicate notes button visibility', () => {
@@ -1942,7 +1927,7 @@ describe('phone full screen toggle', () => {
 
     it('leaves the chrome alone for a remembered mode with no video open', () => {
         Platform.isMobile = true;
-        memoryStorage.setItem(KEY, 'true');
+        appStorage.saveLocalStorage(KEY, true);
         const { props } = makeProps({ settings: { pinOnPhone: false }, activeVideoId: null });
         const tree = renderView(props);
         // Nothing to bring the chrome back, so it must never be hidden.
@@ -1998,7 +1983,7 @@ describe('phone full screen toggle', () => {
         expect(attrs(after)['aria-pressed']).toBe(true);
         expect(containerClass(after)).toContain(FULLSCREEN_CONTAINER);
         // The remembered state is the per-device one, not the vault settings.
-        expect(memoryStorage.getItem(KEY)).toBe('true');
+        expect(appStorage.loadLocalStorage(KEY)).toBe(true);
     });
 
     it('is the only way back out', () => {
@@ -2013,12 +1998,12 @@ describe('phone full screen toggle', () => {
         const after = renderView(props);
         expect(containerClass(after)).not.toContain(FULLSCREEN_CONTAINER);
         expect(attrs(after)['aria-label']).toBe('Enter full screen');
-        expect(memoryStorage.getItem(KEY)).toBe('false');
+        expect(appStorage.loadLocalStorage(KEY)).toBe(false);
     });
 
     it('opens full screen on a phone that chose it before', () => {
         Platform.isMobile = true;
-        memoryStorage.setItem(KEY, 'true');
+        appStorage.saveLocalStorage(KEY, true);
         const { props } = makeProps({ settings: { pinOnPhone: true } });
         expect(containerClass(renderView(props))).toContain(FULLSCREEN_CONTAINER);
     });

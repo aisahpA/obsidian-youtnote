@@ -4,9 +4,11 @@
  * How the notes list is drawn is a property of the screen it is drawn on, not of
  * the vault: a phone wants tight rows, a wide desktop pane wants room for the
  * text. Keeping this in data.json made the two fight each other through
- * whatever sync the vault happened to use, so these live in localStorage and
- * never reach data.json.
+ * whatever sync the vault happened to use, so these live in Obsidian's local
+ * storage and never reach data.json.
  */
+
+import type { App } from 'obsidian';
 
 /**
  * How the notes list looks.
@@ -38,6 +40,8 @@ export const DEFAULT_UI_PREFERENCES: UiPreferences = {
 	style: 'card',
 };
 
+type LocalStorageApp = Pick<App, 'loadLocalStorage' | 'saveLocalStorage'>;
+
 const STORAGE_KEY = 'youtnote-ui-preferences';
 
 /**
@@ -57,35 +61,21 @@ export function mergeUiPreferences(raw: unknown): UiPreferences {
 	};
 }
 
-/** localStorage is absent in some headless/test environments, so never throw. */
-function storage(): Storage | null {
+export function loadUiPreferences(app: LocalStorageApp): UiPreferences {
 	try {
-		if (typeof localStorage === 'undefined') return null;
-		return localStorage;
-	} catch {
-		return null;
-	}
-}
-
-export function loadUiPreferences(): UiPreferences {
-	const store = storage();
-	if (!store) return { ...DEFAULT_UI_PREFERENCES };
-	try {
-		const raw = store.getItem(STORAGE_KEY);
-		return mergeUiPreferences(raw ? JSON.parse(raw) : undefined);
+		return mergeUiPreferences(app.loadLocalStorage(STORAGE_KEY));
 	} catch {
 		return { ...DEFAULT_UI_PREFERENCES };
 	}
 }
 
-export function saveUiPreferences(preferences: UiPreferences): void {
-	const store = storage();
-	if (!store) return;
+export function saveUiPreferences(app: LocalStorageApp, preferences: UiPreferences): void {
 	try {
-		store.setItem(STORAGE_KEY, JSON.stringify(preferences));
+		app.saveLocalStorage(STORAGE_KEY, preferences);
 	} catch {
-		// A full or disabled store must not break the list: the in-memory value
-		// is already what the user asked for, it just will not survive a reload.
+		// A disabled or failing store must not break the list: the in-memory
+		// value is already what the user asked for, it just will not survive a
+		// reload.
 	}
 }
 
@@ -100,21 +90,17 @@ export function saveUiPreferences(preferences: UiPreferences): void {
  */
 const MOBILE_FULLSCREEN_KEY = 'youtnote-plugin__mobile-fullscreen';
 
-export function loadMobileFullscreen(): boolean {
-	const store = storage();
-	if (!store) return false;
+export function loadMobileFullscreen(app: LocalStorageApp): boolean {
 	try {
-		return store.getItem(MOBILE_FULLSCREEN_KEY) === 'true';
+		return app.loadLocalStorage(MOBILE_FULLSCREEN_KEY) === true;
 	} catch {
 		return false;
 	}
 }
 
-export function saveMobileFullscreen(fullscreen: boolean): void {
-	const store = storage();
-	if (!store) return;
+export function saveMobileFullscreen(app: LocalStorageApp, fullscreen: boolean): void {
 	try {
-		store.setItem(MOBILE_FULLSCREEN_KEY, fullscreen ? 'true' : 'false');
+		app.saveLocalStorage(MOBILE_FULLSCREEN_KEY, fullscreen);
 	} catch {
 		// Same as above: the tap is honoured for this session even when it cannot
 		// be remembered.
