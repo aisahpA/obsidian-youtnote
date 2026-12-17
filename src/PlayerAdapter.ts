@@ -1,4 +1,5 @@
 import { PlayerAdapter } from "./types";
+import { DIRECT_VIDEO_LOAD_TIMEOUT_MS, IOS_SHELL_SANDBOX, VIDEO_LOAD_TIMEOUT_MS } from "./constants";
 
 const YT_STATE = {
     UNSTARTED: -1,
@@ -30,6 +31,13 @@ const IOS_SHELL_URL = 'https://releases.obsidian.md/youtube';
  */
 const SHELL_PROBE_TIMEOUT_MS = 5000;
 
+/**
+ * How long the shell may take, after reporting ready, to mount the inner
+ * YouTube iframe. The shell reports again as soon as it has created the
+ * iframe, so this only covers that local step and the player's first load.
+ */
+const SHELL_MOUNT_TIMEOUT_MS = 5000;
+
 interface YTMessageEvent {
     event?: string;
     info?: number | YTInfoPayload;
@@ -40,6 +48,9 @@ interface YTInfoPayload {
     duration?: number;
     playerState?: number;
     muted?: boolean;
+    videoData?: {
+        errorCode?: string | number | null;
+    };
 }
 
 type TimeUpdateListener = (currentTimeSec: number) => void;
@@ -48,7 +59,7 @@ export class YouTubeIframeAdapter implements PlayerAdapter {
     private iframeElement: HTMLIFrameElement;
     private videoId: string;
     private onReadyCallback: () => void;
-    private onErrorCallback: ((errorCode: number) => void) | undefined;
+    private onErrorCallback: ((errorCode: number | string) => void) | undefined;
     private destroyed: boolean = false;
     private ready: boolean = false;
     private ownerWindow: Window;
@@ -73,7 +84,15 @@ export class YouTubeIframeAdapter implements PlayerAdapter {
     private timeUpdateListeners = new Set<TimeUpdateListener>();
     private operationGeneration = 0;
     private pendingLoadCancel: (() => void) | null = null;
-    private pendingLoadErrorHandler: ((errorCode: number) => void) | null = null;
+    private pendingLoadErrorHandler: ((errorCode: number | string) => void) | null = null;
+    /** Resolves the in-flight load when the player reports PLAYING / PAUSED / ENDED. */
+    private pendingLoadStateHandler: ((state: number) => void) | null = null;
+    /**
+     * Set when a load timed out before the player reported PLAYING: we sent mute
+     * and have not restored it yet. A later PLAYING (the load's delayed
+     * autoplay) must pause and unmute; an explicit play/seek takes over first.
+     */
+    private unmuteAfterLoadTimeout: boolean = false;
     /**
      * Origin of the self-hosted shell. When set, messages go to it and it relays
      * them to YouTube, instead of going straight to youtube-nocookie.com.
@@ -85,6 +104,16 @@ export class YouTubeIframeAdapter implements PlayerAdapter {
      * falls back to the built-in read-only shell.
      */
     private shellProbeTimer: number | null = null;
+    /**
+     * Whether the shell has already been asked to build the inner player. A
+     * repeated ready must not recreate the player and restart playback.
+     */
+    private shellLoadSent: boolean = false;
+    /**
+     * Second health check: the shell reported ready but never mounted the inner
+     * iframe. Non-null means the mount is still unconfirmed.
+     */
+    private shellMountTimer: number | null = null;
     private pendingAutoPause: {
         timestamp: number;
         resolve: () => void;
@@ -97,7 +126,7 @@ export class YouTubeIframeAdapter implements PlayerAdapter {
         iframeElement: HTMLIFrameElement,
         videoId: string,
         onReady: () => void,
-        onError?: (errorCode: number) => void,
+        onError?: (errorCode: number | string) => void,
         options?: { shellMode?: boolean; proxyShellUrl?: string },
     ) {
         this.iframeElement = iframeElement;
@@ -122,9 +151,13 @@ export class YouTubeIframeAdapter implements PlayerAdapter {
                 this.proxyShellOrigin = null;
             }
             if (this.proxyShellOrigin) {
-                const separator = proxyShellUrl.includes('?') ? '&' : '?';
-                iframeElement.src = `${proxyShellUrl}${separator}v=${encodeURIComponent(videoId)}`;
-                iframeElement.addEventListener('load', this.onIframeLoad, { once: true });
+                // The video id is not part of the URL: the shell reports ready
+                // first and only then receives the id over postMessage.
+                // Sandbox is read at navigation time, so set it before src. It
+                // applies only to the proxy shell; direct and built-in embeds
+                // stay unsandboxed.
+                iframeElement.setAttribute('sandbox', IOS_SHELL_SANDBOX);
+                iframeElement.src = proxyShellUrl;
                 this.startShellProbe();
                 return;
             }
@@ -193,6 +226,33 @@ export class YouTubeIframeAdapter implements PlayerAdapter {
         this.shellProbeTimer = null;
     }
 
+    /** Ask the shell to build the inner player for the current video. */
+    private sendShellLoad(): void {
+        const win = this.iframeElement.contentWindow;
+        if (this.destroyed || this.shellMode || !this.proxyShellOrigin) return;
+        if (!win) return;
+        this.shellLoadSent = true;
+        win.postMessage(
+            JSON.stringify({ event: 'youtnote-shell-load', v: this.videoId }),
+            this.proxyShellOrigin,
+        );
+        this.startMountProbe();
+    }
+
+    private startMountProbe(): void {
+        this.clearMountProbe();
+        this.shellMountTimer = this.ownerWindow.setTimeout(() => {
+            this.shellMountTimer = null;
+            this.degradeToBuiltinShell();
+        }, SHELL_MOUNT_TIMEOUT_MS);
+    }
+
+    private clearMountProbe(): void {
+        if (this.shellMountTimer === null) return;
+        this.ownerWindow.clearTimeout(this.shellMountTimer);
+        this.shellMountTimer = null;
+    }
+
     /**
      * Fall back to the built-in read-only shell when the self-hosted one never
      * reports. This is a safety net: playback works, but everything degrades to
@@ -201,12 +261,17 @@ export class YouTubeIframeAdapter implements PlayerAdapter {
      */
     private degradeToBuiltinShell(): void {
         if (this.destroyed || this.shellMode) return;
+        this.clearShellProbe();
+        this.clearMountProbe();
         console.warn(
-            '[PlayerAdapter] Self-hosted shell did not report ready, falling back to the built-in shell',
+            '[PlayerAdapter] Self-hosted shell is not responding, falling back to the built-in shell',
         );
         this.shellMode = true;
         this.proxyShellOrigin = null;
         this.ready = true;
+        // The built-in shell is not designed for the sandbox flags; drop them
+        // before navigating so the fallback behaves as it did before.
+        this.iframeElement.removeAttribute('sandbox');
         this.iframeElement.src = this.buildShellSrc(
             this.videoId,
             this.cachedCurrentTime > 0 ? this.cachedCurrentTime : undefined,
@@ -257,8 +322,20 @@ export class YouTubeIframeAdapter implements PlayerAdapter {
 
         // The self-hosted shell's inner player is ready: now it is our turn to register for listening.
         if (data.event === 'youtnote-shell-ready') {
+            if (this.shellMode || !this.proxyShellOrigin) return;
             // The shell is alive, so the address works; no need to fall back.
             this.clearShellProbe();
+            if (!this.shellLoadSent) this.sendShellLoad();
+            return;
+        }
+
+        if (data.event === 'youtnote-shell-mounted') {
+            this.clearMountProbe();
+            return;
+        }
+
+        if (data.event === 'youtnote-shell-player-ready') {
+            if (this.shellMode || !this.proxyShellOrigin) return;
             this.sendListening();
             return;
         }
@@ -274,6 +351,7 @@ export class YouTubeIframeAdapter implements PlayerAdapter {
                 const state = data.info as number;
                 this.cachedPlayerState = state;
                 this.handleStateChange(state);
+                this.handleLoadPlayerState(state);
                 break;
             }
 
@@ -281,12 +359,26 @@ export class YouTubeIframeAdapter implements PlayerAdapter {
             case 'initialDelivery': {
                 const info = data.info as YTInfoPayload | undefined;
                 if (info && typeof info === 'object') {
+                    if (info.videoData?.errorCode === 'auth') {
+                        console.warn('[PlayerAdapter] YouTube requires sign-in for video:', this.videoId);
+                        if (this.pendingLoadErrorHandler) {
+                            const handler = this.pendingLoadErrorHandler;
+                            this.pendingLoadErrorHandler = null;
+                            handler('auth');
+                            return;
+                        }
+                        this.onErrorCallback?.('auth');
+                        return;
+                    }
                     if (typeof info.currentTime === 'number') {
                         this.cachedCurrentTime = info.currentTime;
                         this.notifyTimeUpdate();
                     }
                     if (typeof info.duration === 'number' && info.duration > 0) this.cachedDuration = info.duration;
-                    if (typeof info.playerState === 'number') this.cachedPlayerState = info.playerState;
+                    if (typeof info.playerState === 'number') {
+                        this.cachedPlayerState = info.playerState;
+                        this.handleLoadPlayerState(info.playerState);
+                    }
                     if (typeof info.muted === 'boolean') this.cachedMuted = info.muted;
                 }
                 break;
@@ -349,6 +441,7 @@ export class YouTubeIframeAdapter implements PlayerAdapter {
         const generation = ++this.operationGeneration;
         this.pendingLoadCancel?.();
         this.pendingLoadCancel = null;
+        this.pendingLoadStateHandler = null;
         this.clearPendingAutoPause(true);
 
         const isReady = await this.waitForReady();
@@ -370,46 +463,81 @@ export class YouTubeIframeAdapter implements PlayerAdapter {
 
         return new Promise((resolve, reject) => {
             let settled = false;
-            const wasMuted = this.cachedMuted;
+            const wasMuted = this.cachedMuted && !this.unmuteAfterLoadTimeout;
+            this.unmuteAfterLoadTimeout = false;
             let loadMuteSent = false;
+            let loadTimeout: number | null = null;
+            let loadStateHandler: ((state: number) => void) | null = null;
             const isCurrent = () =>
                 !settled && generation === this.operationGeneration && !this.destroyed;
+
+            const stopTimeout = () => {
+                if (loadTimeout !== null) {
+                    window.clearTimeout(loadTimeout);
+                    loadTimeout = null;
+                }
+            };
+            const clearStateHandler = () => {
+                if (loadStateHandler !== null && this.pendingLoadStateHandler === loadStateHandler) {
+                    this.pendingLoadStateHandler = null;
+                }
+                loadStateHandler = null;
+            };
 
             const cancel = () => {
                 if (settled) return;
                 settled = true;
+                stopTimeout();
+                clearStateHandler();
                 this.pendingLoadErrorHandler = null;
-                window.clearInterval(checkReady);
-                window.clearTimeout(loadTimeout);
+                this.pendingLoadCancel = null;
                 if (loadMuteSent) this.sendCommand('unMute');
                 if (!this.destroyed) this.ready = true;
                 resolve();
             };
             this.pendingLoadCancel = cancel;
 
-            const finish = () => {
+            const finish = (unmute: boolean) => {
                 if (settled) return;
                 settled = true;
+                stopTimeout();
+                clearStateHandler();
                 this.pendingLoadErrorHandler = null;
-                if (!wasMuted) this.sendCommand('unMute');
+                this.pendingLoadCancel = null;
+                if (unmute && !wasMuted) this.sendCommand('unMute');
                 this.ready = true;
                 resolve();
             };
 
-            const fail = (errorCode: number) => {
+            const fail = (errorCode: number | string) => {
                 if (settled) return;
                 settled = true;
+                stopTimeout();
+                clearStateHandler();
                 this.pendingLoadErrorHandler = null;
+                this.pendingLoadCancel = null;
                 if (!wasMuted) this.sendCommand('unMute');
                 this.ready = true;
                 reject(new Error(String(errorCode)));
             };
 
-            this.pendingLoadErrorHandler = (errorCode: number) => {
-                window.clearInterval(checkReady);
-                window.clearTimeout(loadTimeout);
+            this.pendingLoadErrorHandler = (errorCode: number | string) => {
                 fail(errorCode);
             };
+
+            loadStateHandler = (state: number) => {
+                if (!isCurrent()) return;
+                if (state === YT_STATE.PLAYING) {
+                    // Video started — not blocked. Pause immediately and finish.
+                    this.sendCommand('pauseVideo');
+                    console.debug('[PlayerAdapter] Video loaded and ready:', videoId);
+                    finish(true);
+                } else if (state === YT_STATE.PAUSED || state === YT_STATE.ENDED) {
+                    console.debug('[PlayerAdapter] Video loaded and ready:', videoId);
+                    finish(true);
+                }
+            };
+            this.pendingLoadStateHandler = loadStateHandler;
 
             // Mute before starting playback to avoid audio flash.
             if (!wasMuted) {
@@ -422,38 +550,18 @@ export class YouTubeIframeAdapter implements PlayerAdapter {
             // that error, so we must use loadVideoById for reliable detection.
             this.sendCommand('loadVideoById', [videoId]);
 
-            const checkReady = window.setInterval(() => {
-                if (!isCurrent()) {
-                    window.clearInterval(checkReady);
-                    window.clearTimeout(loadTimeout);
-                    return;
-                }
-                const state = this.cachedPlayerState;
-                if (state === YT_STATE.PLAYING) {
-                    // Video started — not blocked. Pause immediately and finish.
-                    this.sendCommand('pauseVideo');
-                    window.clearInterval(checkReady);
-                    window.clearTimeout(loadTimeout);
-                    console.debug('[PlayerAdapter] Video loaded and ready:', videoId);
-                    finish();
-                } else if (state === YT_STATE.PAUSED || state === YT_STATE.ENDED) {
-                    window.clearInterval(checkReady);
-                    window.clearTimeout(loadTimeout);
-                    console.debug('[PlayerAdapter] Video loaded and ready:', videoId);
-                    finish();
-                }
-            }, 100);
-
-            // Timeout after 5 seconds
-            const loadTimeout = window.setTimeout(() => {
-                if (!isCurrent()) {
-                    window.clearInterval(checkReady);
-                    return;
-                }
-                window.clearInterval(checkReady);
+            // Last resort: mark ready but keep the player muted. The muting is
+            // restored only when PLAYING confirms autoplay (handled by
+            // handleLoadPlayerState) or when the user explicitly plays/seeks.
+            const loadTimeoutMs = this.proxyShellOrigin
+                ? VIDEO_LOAD_TIMEOUT_MS
+                : DIRECT_VIDEO_LOAD_TIMEOUT_MS;
+            loadTimeout = window.setTimeout(() => {
+                if (!isCurrent()) return;
                 console.warn('[PlayerAdapter] Video load timeout, marking as ready anyway');
-                finish();
-            }, 5000);
+                if (loadMuteSent) this.unmuteAfterLoadTimeout = true;
+                finish(false);
+            }, loadTimeoutMs);
         });
     }
 
@@ -462,8 +570,11 @@ export class YouTubeIframeAdapter implements PlayerAdapter {
         this.operationGeneration++;
         this.pendingLoadCancel?.();
         this.pendingLoadCancel = null;
+        this.pendingLoadStateHandler = null;
+        this.unmuteAfterLoadTimeout = false;
         this.clearPendingAutoPause(true);
         this.clearShellProbe();
+        this.clearMountProbe();
         this.pendingLoadErrorHandler = null;
         this.timeUpdateListeners.clear();
         this.ownerWindow.removeEventListener('message', this.boundMessageHandler);
@@ -578,6 +689,7 @@ export class YouTubeIframeAdapter implements PlayerAdapter {
             return Promise.resolve();
         }
         try {
+            this.restoreDeferredLoadUnmute();
             this.sendCommand('playVideo');
         } catch (err) {
             console.error('Error playing video:', err);
@@ -711,5 +823,22 @@ export class YouTubeIframeAdapter implements PlayerAdapter {
         } else if (isPausedState) {
             this.clearPendingAutoPause(true);
         }
+    }
+
+    private handleLoadPlayerState(state: number): void {
+        this.pendingLoadStateHandler?.(state);
+        if (this.unmuteAfterLoadTimeout && state === YT_STATE.PLAYING) {
+            // A timed-out load's delayed autoplay has started: do not let it
+            // keep playing, and restore the mute we applied for loading.
+            this.sendCommand('pauseVideo');
+            this.sendCommand('unMute');
+            this.unmuteAfterLoadTimeout = false;
+        }
+    }
+
+    private restoreDeferredLoadUnmute(): void {
+        if (!this.unmuteAfterLoadTimeout) return;
+        this.unmuteAfterLoadTimeout = false;
+        this.sendCommand('unMute');
     }
 }

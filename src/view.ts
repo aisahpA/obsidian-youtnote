@@ -1,4 +1,4 @@
-import { TextFileView, WorkspaceLeaf, TFile, ViewState } from 'obsidian';
+import { TextFileView, WorkspaceLeaf, TFile, ViewState, Platform } from 'obsidian';
 import * as React from 'react';
 import * as ReactDOM from 'react-dom/client';
 import { YoutubePluginView } from './ui/YoutnoteView';
@@ -26,6 +26,7 @@ import { extractYouTubeId } from './utils';
 import { showYoutnoteNotice } from './notices';
 import { getLegacyBackupPath } from './conversionBackup';
 import type YoutnotePlugin from './main';
+import { DEFAULT_IOS_SHELL_URL, IOS_SHELL_SANDBOX } from './constants';
 
 export const VIEW_TYPE = 'youtnote-view';
 
@@ -77,6 +78,7 @@ export class YoutnoteView extends TextFileView {
     private loadEpoch = 0;
     private conversionBusy = false;
     private loadedFile: TFile | null = null;
+    private shellPrewarmIframe: HTMLIFrameElement | null = null;
     private pendingLegacyDecision: {
         file: TFile;
         epoch: number;
@@ -621,6 +623,7 @@ export class YoutnoteView extends TextFileView {
 
     onOpen(): Promise<void> {
         this.contentEl.empty();
+        this.prewarmIosShell();
         this.root = ReactDOM.createRoot(this.contentEl);
         
         // Add a button to export as Markdown
@@ -639,6 +642,30 @@ export class YoutnoteView extends TextFileView {
         return Promise.resolve();
     }
 
+    /**
+     * Start loading the iOS player shell as soon as the notebook page opens, so
+     * a later adapter creation reuses the cached page instead of paying for the
+     * first cold navigation (measured ~1.7s on an iPhone). The hidden iframe is
+     * separate from the player iframe; it only warms the HTTP cache/connection
+     * and never receives a video id.
+     */
+    private prewarmIosShell(): void {
+        if (!Platform?.isIosApp || this.shellPrewarmIframe) return;
+        const doc = this.contentEl?.ownerDocument;
+        const body = doc?.body;
+        if (!doc || !body) return;
+        const iframe = body.createEl('iframe', {
+            cls: 'youtnote-plugin__ios-shell-prewarm',
+            attr: {
+                sandbox: IOS_SHELL_SANDBOX,
+                'aria-hidden': 'true',
+                tabindex: '-1',
+            },
+        });
+        iframe.src = DEFAULT_IOS_SHELL_URL;
+        this.shellPrewarmIframe = iframe;
+    }
+
     async onClose(): Promise<void> {
         const epoch = ++this.loadEpoch;
         this.abortPendingLegacyRequest();
@@ -649,6 +676,8 @@ export class YoutnoteView extends TextFileView {
                 this.loadedFile = null;
                 this.writeMode = 'blocked';
                 this.conversionBusy = false;
+                this.shellPrewarmIframe?.remove();
+                this.shellPrewarmIframe = null;
                 this.root?.unmount();
                 this.root = null;
             }

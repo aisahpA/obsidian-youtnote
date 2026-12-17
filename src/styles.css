@@ -516,6 +516,17 @@ to avoid conflicts with other plugins */
     display: none;
 }
 
+.youtnote-plugin__ios-shell-prewarm {
+    position: fixed;
+    width: 1px;
+    height: 1px;
+    opacity: 0;
+    pointer-events: none;
+    left: -10000px;
+    top: -10000px;
+    border: 0;
+}
+
 .youtnote-plugin__empty-state {
     color: var(--text-muted);
     font-size: var(--font-ui-medium);

@@ -91,6 +91,12 @@ vi.mock('../notices', () => ({ showYoutnoteNotice: vi.fn() }));
 vi.mock('./MessageBoxes', () => {
     class FakeAlertModal {
         static opens = 0;
+        static lastTitle = '';
+        static lastMessage = '';
+        constructor(_app: unknown, title: string, message: string) {
+            FakeAlertModal.lastTitle = title;
+            FakeAlertModal.lastMessage = message;
+        }
         open() { FakeAlertModal.opens++; }
     }
     return {
@@ -103,7 +109,11 @@ vi.mock('./MessageBoxes', () => {
 });
 
 const { AlertModal: MockAlertModal } = await import('./MessageBoxes') as unknown as {
-    AlertModal: { opens: number };
+    AlertModal: {
+        opens: number;
+        lastTitle: string;
+        lastMessage: string;
+    };
 };
 
 class FakeAdapter {
@@ -394,6 +404,8 @@ beforeEach(() => {
     hooks().refs.length = 0;
     hooks().effects.length = 0;
     MockAlertModal.opens = 0;
+    MockAlertModal.lastTitle = '';
+    MockAlertModal.lastMessage = '';
     vi.stubGlobal('window', {
         setTimeout: vi.fn(() => 0),
         clearTimeout: vi.fn(),
@@ -996,6 +1008,19 @@ describe('autoplay on video select - failure and setting edge cases', () => {
         adapter.rejectLoad(YT_B, new Error('150'));
         await tick();
         expect(MockAlertModal.opens).toBe(1);
+        expect(mounted.props.onUpdateVideos).not.toHaveBeenCalled();
+        expect(adapter.play).not.toHaveBeenCalled();
+        mounted.unmount();
+    });
+
+    it('an auth rejection leaves the YouTube sign-in UI visible without an alert or autoplay', async () => {
+        const { mounted, adapter } = await mountWithAdapterLoaded(AUTOPLAY_ON());
+        adapter.duration = 900;
+        applySelection(mounted, VID_B, 'manual');
+        await tick();
+        adapter.rejectLoad(YT_B, new Error('auth'));
+        await tick();
+        expect(MockAlertModal.opens).toBe(0);
         expect(mounted.props.onUpdateVideos).not.toHaveBeenCalled();
         expect(adapter.play).not.toHaveBeenCalled();
         mounted.unmount();

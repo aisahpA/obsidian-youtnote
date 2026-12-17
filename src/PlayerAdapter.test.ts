@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { YouTubeIframeAdapter } from './PlayerAdapter';
+import { DIRECT_VIDEO_LOAD_TIMEOUT_MS, VIDEO_LOAD_TIMEOUT_MS } from './constants';
 
 interface ScheduledTimer {
     id: number;
@@ -63,10 +64,13 @@ class ManualTimers {
 
 interface FakeIframe {
     src: string;
+    sandbox: string | null;
     contentWindow: { postMessage: ReturnType<typeof vi.fn> };
     ownerDocument: { defaultView: unknown };
     listeners: Record<string, (() => void) | undefined>;
     addEventListener: (event: string, cb: () => void) => void;
+    setAttribute: (name: string, value: string) => void;
+    removeAttribute: (name: string) => void;
 }
 
 interface FakeWindow {
@@ -122,11 +126,18 @@ function makeHarness(shellMode = false, proxyShellUrl?: string): Harness {
     const contentWindow = { postMessage: vi.fn() };
     const iframe: FakeIframe = {
         src: '',
+        sandbox: null,
         contentWindow,
         ownerDocument: { defaultView: win },
         listeners: {},
         addEventListener(event, cb) {
             iframe.listeners[event] = cb;
+        },
+        setAttribute(name, value) {
+            if (name === 'sandbox') iframe.sandbox = value;
+        },
+        removeAttribute(name) {
+            if (name === 'sandbox') iframe.sandbox = null;
         },
     };
     const onReady = vi.fn();
@@ -233,6 +244,69 @@ describe('YouTubeIframeAdapter load cancellation', () => {
         const before = h.iframe.contentWindow.postMessage.mock.calls.length;
         await h.timers.pump(200);
         expect(h.iframe.contentWindow.postMessage.mock.calls.length).toBe(before);
+    });
+});
+
+describe('YouTubeIframeAdapter event-driven load readiness', () => {
+    it('resolves on an infoDelivery PLAYING, pausing and unmuting', async () => {
+        const h = await readyAdapter();
+        const pending = h.adapter.loadVideo('videoB000000');
+        await h.timers.pump(0);
+        h.deliverInfo({ playerState: STATE.PLAYING });
+        await expect(pending).resolves.toBeUndefined();
+        expect(h.commands()).toContainEqual({ func: 'pauseVideo', args: [] });
+        expect(h.commands()).toContainEqual({ func: 'unMute', args: [] });
+    });
+
+    it('times out direct embeds at the 5s fallback', async () => {
+        const h = await readyAdapter();
+        let resolved = false;
+        const pending = h.adapter.loadVideo('videoB000000').then(() => { resolved = true; });
+        await h.timers.pump(0);
+        await h.timers.pump(DIRECT_VIDEO_LOAD_TIMEOUT_MS - 1);
+        expect(resolved).toBe(false);
+        await h.timers.pump(1);
+        await pending;
+        expect(resolved).toBe(true);
+        // Timed out before PLAYING: stay muted so a late autoplay is silent.
+        expect(h.commands().map(c => c.func)).not.toContain('unMute');
+    });
+
+    it('rejects immediately when YouTube reports an auth error', async () => {
+        const h = await readyAdapter();
+        const pending = h.adapter.loadVideo('videoB000000');
+        await h.timers.pump(0);
+        h.deliverInfo({ playerState: STATE.UNSTARTED, videoData: { errorCode: 'auth' } });
+        await expect(pending).rejects.toThrow('auth');
+    });
+
+    it('forwards an auth error when no load is pending', async () => {
+        const h = await readyAdapter();
+        h.deliverInfo({ playerState: STATE.UNSTARTED, videoData: { errorCode: 'auth' } });
+        expect(h.onError).toHaveBeenCalledWith('auth');
+    });
+
+    it('pauses and unmutes a timed-out load when PLAYING finally arrives', async () => {
+        const h = await readyAdapter();
+        const pending = h.adapter.loadVideo('videoB000000');
+        await h.timers.pump(0);
+        await h.timers.pump(DIRECT_VIDEO_LOAD_TIMEOUT_MS);
+        await pending;
+        h.deliverInfo({ playerState: STATE.PLAYING });
+        const funcs = h.commands().map(c => c.func);
+        expect(funcs.slice(-2)).toEqual(['pauseVideo', 'unMute']);
+    });
+
+    it('lets an explicit play take over the deferred unmute', async () => {
+        const h = await readyAdapter();
+        const pending = h.adapter.loadVideo('videoB000000');
+        await h.timers.pump(0);
+        await h.timers.pump(DIRECT_VIDEO_LOAD_TIMEOUT_MS);
+        await pending;
+        const before = h.commands().length;
+        await h.adapter.play();
+        h.deliverState(STATE.PLAYING);
+        expect(h.commands().slice(before).map(c => c.func)).toEqual(['unMute', 'playVideo']);
     });
 });
 
@@ -372,47 +446,107 @@ describe('YouTubeIframeAdapter seekAndPause auto-pause', () => {
 });
 
 describe('YouTubeIframeAdapter self-hosted proxy shell', () => {
-    const SHELL = 'https://shell.example.com/youtnote-shell.html';
+    const SHELL = 'https://shell.example.com/youtnote-shell.html?sh=2';
 
-    it('points the iframe at the proxy shell and passes the video id', () => {
+    function shellMessages(
+        h: Harness,
+    ): { event?: string; v?: string; func?: string; args?: unknown[] }[] {
+        return h.iframe.contentWindow.postMessage.mock.calls.map(
+            call => JSON.parse(call[0] as string) as {
+                event?: string;
+                v?: string;
+                func?: string;
+                args?: unknown[];
+            },
+        );
+    }
+
+    it('points the iframe at the proxy shell without the video id', () => {
         const h = makeHarness(false, SHELL);
-        expect(h.iframe.src).toBe(`${SHELL}?v=videoA000000`);
+        expect(h.iframe.src).toBe(SHELL);
+        expect(h.iframe.src).not.toContain('videoA000000');
         expect(h.commands()).toHaveLength(0);
     });
 
-    it('addresses the shell origin, which forwards to YouTube', () => {
+    it('sandboxes the proxy shell', () => {
         const h = makeHarness(false, SHELL);
-        h.fireIframeLoad();
-        const target: unknown = h.iframe.contentWindow.postMessage.mock.calls[0][1];
-        expect(target).toBe('https://shell.example.com');
-        expect(JSON.parse(h.iframe.contentWindow.postMessage.mock.calls[0][0] as string))
-            .toMatchObject({ event: 'listening' });
+        expect(h.iframe.sandbox).toBe('allow-scripts allow-same-origin');
     });
 
-    it('registers listening again once the inner player reports ready', () => {
+    it('removes the sandbox when falling back to the built-in shell', async () => {
+        const h = makeHarness(false, SHELL);
+        expect(h.iframe.sandbox).toBe('allow-scripts allow-same-origin');
+        await h.timers.pump(5000);
+        expect(h.iframe.src).toContain('https://releases.obsidian.md/youtube?v=videoA000000');
+        expect(h.iframe.sandbox).toBeNull();
+    });
+
+    it('leaves direct embeds and the built-in iOS shell unsandboxed', () => {
+        expect(makeHarness().iframe.sandbox).toBeNull();
+        expect(makeHarness(true).iframe.sandbox).toBeNull();
+    });
+
+    it('does not post anything on the outer iframe load', () => {
         const h = makeHarness(false, SHELL);
         h.fireIframeLoad();
-        h.iframe.contentWindow.postMessage.mockClear();
+        expect(h.iframe.contentWindow.postMessage).not.toHaveBeenCalled();
+    });
+
+    it('sends the video id to the shell origin once the shell reports ready', () => {
+        const h = makeHarness(false, SHELL);
         h.deliver({ event: 'youtnote-shell-ready' });
         expect(h.iframe.contentWindow.postMessage).toHaveBeenCalledTimes(1);
-        expect(JSON.parse(h.iframe.contentWindow.postMessage.mock.calls[0][0] as string))
-            .toMatchObject({ event: 'listening' });
+        const call = h.iframe.contentWindow.postMessage.mock.calls[0];
+        expect(call[1]).toBe('https://shell.example.com');
+        expect(JSON.parse(call[0] as string)).toEqual({
+            event: 'youtnote-shell-load',
+            v: 'videoA000000',
+        });
     });
 
-    it('falls back to the built-in shell when the proxy never reports ready', async () => {
+    it('does not send the video id twice when the shell reports ready again', () => {
         const h = makeHarness(false, SHELL);
-        expect(h.iframe.src).toBe(`${SHELL}?v=videoA000000`);
+        h.deliver({ event: 'youtnote-shell-ready' });
+        h.deliver({ event: 'youtnote-shell-ready' });
+        const loads = shellMessages(h).filter(m => m.event === 'youtnote-shell-load');
+        expect(loads).toHaveLength(1);
+    });
+
+    it('registers listening once the inner player reports ready', () => {
+        const h = makeHarness(false, SHELL);
+        h.deliver({ event: 'youtnote-shell-ready' });
+        h.deliver({ event: 'youtnote-shell-mounted' });
+        h.iframe.contentWindow.postMessage.mockClear();
+        h.deliver({ event: 'youtnote-shell-player-ready' });
+        expect(h.iframe.contentWindow.postMessage).toHaveBeenCalledTimes(1);
+        const call = h.iframe.contentWindow.postMessage.mock.calls[0];
+        expect(call[1]).toBe('https://shell.example.com');
+        expect(JSON.parse(call[0] as string)).toMatchObject({ event: 'listening' });
+    });
+
+    it('falls back when the shell never reports ready', async () => {
+        const h = makeHarness(false, SHELL);
         await h.timers.pump(5000);
         expect(h.iframe.src).toContain('https://releases.obsidian.md/youtube?v=videoA000000');
         await h.timers.pump(0);
         expect(h.onReady).toHaveBeenCalledTimes(1);
     });
 
-    it('keeps the proxy shell when it reports ready in time', async () => {
+    it('falls back when the shell reports ready but never mounts the player', async () => {
         const h = makeHarness(false, SHELL);
         h.deliver({ event: 'youtnote-shell-ready' });
         await h.timers.pump(5000);
-        expect(h.iframe.src).toBe(`${SHELL}?v=videoA000000`);
+        expect(h.iframe.src).toContain('https://releases.obsidian.md/youtube?v=videoA000000');
+        await h.timers.pump(0);
+        expect(h.onReady).toHaveBeenCalledTimes(1);
+    });
+
+    it('keeps the proxy shell when the player confirms mounting in time', async () => {
+        const h = makeHarness(false, SHELL);
+        h.deliver({ event: 'youtnote-shell-ready' });
+        h.deliver({ event: 'youtnote-shell-mounted' });
+        await h.timers.pump(5000);
+        expect(h.iframe.src).toBe(SHELL);
         expect(h.onReady).not.toHaveBeenCalled();
     });
 
@@ -420,12 +554,36 @@ describe('YouTubeIframeAdapter self-hosted proxy shell', () => {
         const h = makeHarness(false, SHELL);
         h.adapter.destroy();
         await h.timers.pump(5000);
-        expect(h.iframe.src).toBe(`${SHELL}?v=videoA000000`);
+        expect(h.iframe.src).toBe(SHELL);
+    });
+
+    it('does not fall back after destroy while waiting for the player to mount', async () => {
+        const h = makeHarness(false, SHELL);
+        h.deliver({ event: 'youtnote-shell-ready' });
+        h.adapter.destroy();
+        await h.timers.pump(5000);
+        expect(h.iframe.src).toBe(SHELL);
+    });
+
+    it('switches videos over the bridge without reloading the shell', async () => {
+        const h = makeHarness(false, SHELL);
+        h.deliver({ event: 'youtnote-shell-ready' });
+        h.deliver({ event: 'youtnote-shell-mounted' });
+        h.deliver({ event: 'youtnote-shell-player-ready' });
+        h.deliver({ event: 'onReady' });
+        const pending = h.adapter.loadVideo('videoB000000');
+        await h.timers.pump(0);
+        expect(h.iframe.src).toBe(SHELL);
+        expect(h.commands()).toContainEqual({ func: 'loadVideoById', args: ['videoB000000'] });
+        h.deliverState(STATE.PLAYING);
+        await h.timers.pump(150);
+        await pending;
     });
 
     it('seeks over the bridge instead of reloading the iframe', async () => {
         const h = makeHarness(false, SHELL);
-        h.fireIframeLoad();
+        h.deliver({ event: 'youtnote-shell-ready' });
+        h.deliver({ event: 'youtnote-shell-mounted' });
         h.deliver({ event: 'onReady' });
         const srcBefore = h.iframe.src;
         const pending = h.adapter.seek(42);
@@ -435,6 +593,22 @@ describe('YouTubeIframeAdapter self-hosted proxy shell', () => {
         h.deliverInfo({ currentTime: 42 });
         await h.timers.pump(250);
         await pending;
+    });
+
+    it('keeps the longer shell load timeout over the direct-embed fallback', async () => {
+        const h = makeHarness(false, SHELL);
+        h.deliver({ event: 'youtnote-shell-ready' });
+        h.deliver({ event: 'youtnote-shell-mounted' });
+        h.deliver({ event: 'youtnote-shell-player-ready' });
+        h.deliver({ event: 'onReady' });
+        let resolved = false;
+        const pending = h.adapter.loadVideo('videoB000000').then(() => { resolved = true; });
+        await h.timers.pump(0);
+        await h.timers.pump(DIRECT_VIDEO_LOAD_TIMEOUT_MS);
+        expect(resolved).toBe(false);
+        await h.timers.pump(VIDEO_LOAD_TIMEOUT_MS - DIRECT_VIDEO_LOAD_TIMEOUT_MS);
+        await pending;
+        expect(resolved).toBe(true);
     });
 });
 

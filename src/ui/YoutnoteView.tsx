@@ -3,7 +3,7 @@ import classNames from 'classnames';
 import { requestUrl, setIcon, Platform } from 'obsidian';
 import Sortable, { SortableEvent } from 'sortablejs';
 import { YouTubeIframeAdapter } from '../PlayerAdapter';
-import { DEFAULT_IOS_SHELL_URL } from '../constants';
+import { DEFAULT_IOS_SHELL_URL, VIDEO_LOAD_TIMEOUT_MS } from '../constants';
 import { PlaybackPositionMemory, findPlayingNoteId, isPlayerPlaying, seekToSelection } from '../playback';
 import { VideoId, NoteId, Video, Note, TranscriptEntry } from '../types';
 import type { VideoSelectionRequest } from '../types';
@@ -32,6 +32,11 @@ import {
 
 /** Stable no-op: `onMenuOpened` used to be a fresh arrow in every row render. */
 const NOOP = () => {};
+
+// The adapter may spend up to VIDEO_LOAD_TIMEOUT_MS on the load itself, after
+// up to ~10s of shell probe/mount. Keep the alert behind both so a slow load
+// does not report a false failure.
+const PLAYER_LOAD_ALERT_TIMEOUT_MS = VIDEO_LOAD_TIMEOUT_MS + 15_000;
 
 function useTranscriptFloatingButton(icon: string) {
     const pointerStartedRef = useRef(false);
@@ -689,7 +694,7 @@ export const YoutubePluginView: React.FC<YoutubePluginViewProps> = ({
                 new AlertModal(app, TIMEOUT_TITLE, TIMEOUT_MESSAGE).open();
                 setIsPlayerReady(true);
                 playerTimeoutRef.current = null;
-            }, 10000);
+            }, PLAYER_LOAD_ALERT_TIMEOUT_MS);
         };
 
         const cleanupPlayerEffect = () => {
@@ -774,12 +779,21 @@ export const YoutubePluginView: React.FC<YoutubePluginViewProps> = ({
             }
         };
 
-        let embeddingErrorShown = false;
-        const showEmbeddingError = () => {
-            if (embeddingErrorShown || !isLatestRequest()) return;
-            embeddingErrorShown = true;
+        let playerErrorShown = false;
+        const showPlayerError = (title: string, message: string) => {
+            if (playerErrorShown || !isLatestRequest()) return;
+            playerErrorShown = true;
             clearPlayerTimeout();
-            new AlertModal(app, EMBEDDING_BLOCKED_TITLE, EMBEDDING_BLOCKED_MESSAGE).open();
+            new AlertModal(app, title, message).open();
+            setIsPlayerReady(true);
+        };
+        const showEmbeddingError = () => {
+            showPlayerError(EMBEDDING_BLOCKED_TITLE, EMBEDDING_BLOCKED_MESSAGE);
+        };
+        let authErrorSeen = false;
+        const handleAuthError = () => {
+            authErrorSeen = true;
+            clearPlayerTimeout();
             setIsPlayerReady(true);
         };
 
@@ -800,9 +814,12 @@ export const YoutubePluginView: React.FC<YoutubePluginViewProps> = ({
                 });
             }).catch((err: unknown) => {
                 if (!isLatestRequest()) return;
-                const numericErrorCode = err instanceof Error
-                    ? Number(err.message)
-                    : (typeof err === 'number' ? err : -1);
+                const errorMessage = err instanceof Error ? err.message : String(err);
+                if (errorMessage === 'auth') {
+                    handleAuthError();
+                    return;
+                }
+                const numericErrorCode = Number(errorMessage);
                 if (numericErrorCode === 101 || numericErrorCode === 150) {
                     showEmbeddingError();
                     return;
@@ -821,7 +838,7 @@ export const YoutubePluginView: React.FC<YoutubePluginViewProps> = ({
             setIsPlayerReady(false);
 
             const adapter = new YouTubeIframeAdapter(currentIframe, ytId, () => {
-                if (!isLatestRequest() || embeddingErrorShown) return;
+                if (!isLatestRequest() || playerErrorShown || authErrorSeen) return;
                 adapter.loadVideo(ytId).then(() => {
                     if (!isLatestRequest()) return;
                     clearPlayerTimeout();
@@ -835,9 +852,12 @@ export const YoutubePluginView: React.FC<YoutubePluginViewProps> = ({
                     });
                 }).catch((err: unknown) => {
                     if (!isLatestRequest()) return;
-                    const numericErrorCode = err instanceof Error
-                        ? Number(err.message)
-                        : (typeof err === 'number' ? err : -1);
+                    const errorMessage = err instanceof Error ? err.message : String(err);
+                    if (errorMessage === 'auth') {
+                        handleAuthError();
+                        return;
+                    }
+                    const numericErrorCode = Number(errorMessage);
                     if (numericErrorCode === 101 || numericErrorCode === 150) {
                         showEmbeddingError();
                     } else {
@@ -845,8 +865,10 @@ export const YoutubePluginView: React.FC<YoutubePluginViewProps> = ({
                         setIsPlayerReady(true);
                     }
                 });
-            }, (errorCode: number) => {
-                if (errorCode === 101 || errorCode === 150) {
+            }, (errorCode: number | string) => {
+                if (errorCode === 'auth') {
+                    handleAuthError();
+                } else if (errorCode === 101 || errorCode === 150) {
                     showEmbeddingError();
                 }
             }, (() => {
