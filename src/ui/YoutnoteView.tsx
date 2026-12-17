@@ -261,6 +261,7 @@ export const YoutubePluginView: React.FC<YoutubePluginViewProps> = ({
     const mergeNotesButtonRef = useRef<HTMLButtonElement>(null);
     const addGeneralNoteButtonRef = useRef<HTMLButtonElement>(null);
     const [isPlayerReady, setIsPlayerReady] = useState(true);
+    const [hasPlaybackProgress, setHasPlaybackProgress] = useState(false);
     const playerTimeoutRef = useRef<ReturnType<typeof activeWindow.setTimeout> | null>(null);
     const videoLoadRequestRef = useRef(0);
     const playbackMemoryRef = useRef(new PlaybackPositionMemory());
@@ -796,6 +797,10 @@ export const YoutubePluginView: React.FC<YoutubePluginViewProps> = ({
             clearPlayerTimeout();
             setIsPlayerReady(true);
         };
+        const handleLoadProgress = () => {
+            if (!isLatestRequest() || playerErrorShown || authErrorSeen) return;
+            setHasPlaybackProgress(true);
+        };
 
         if (existingAdapter && existingAdapter.isReady()) {
             console.debug('[YoutnoteView] Loading new video in existing player');
@@ -836,6 +841,7 @@ export const YoutubePluginView: React.FC<YoutubePluginViewProps> = ({
             }
             console.debug('[YoutnoteView] Creating new player adapter');
             setIsPlayerReady(false);
+            setHasPlaybackProgress(false);
 
             const adapter = new YouTubeIframeAdapter(currentIframe, ytId, () => {
                 if (!isLatestRequest() || playerErrorShown || authErrorSeen) return;
@@ -875,8 +881,13 @@ export const YoutubePluginView: React.FC<YoutubePluginViewProps> = ({
                 // On iOS prefer the self-hosted controllable shell: it exposes a
                 // JS bridge, so seeking does not reload the player and pause works.
                 // Desktop and Android embed YouTube directly.
-                if (Platform.isIosApp) return { proxyShellUrl: DEFAULT_IOS_SHELL_URL };
-                return { shellMode: false };
+                if (Platform.isIosApp) {
+                    return {
+                        proxyShellUrl: DEFAULT_IOS_SHELL_URL,
+                        onLoadProgress: handleLoadProgress,
+                    };
+                }
+                return { shellMode: false, onLoadProgress: handleLoadProgress };
             })());
 
             playerAdapterRef.current = adapter;
@@ -2252,7 +2263,7 @@ export const YoutubePluginView: React.FC<YoutubePluginViewProps> = ({
                     {videos.length === 0 ? "Add a video to get started" : "Select a video"}
                 </div>
             )}
-            {activeVideo && !isPlayerReady && (
+            {activeVideo && !isPlayerReady && !hasPlaybackProgress && (
                 <div className="youtnote-plugin__loading-container">
                     <div className="youtnote-plugin__dot-pulse"></div>
                     <div className="youtnote-plugin__loading-text">Loading video player...</div>
@@ -2292,7 +2303,7 @@ export const YoutubePluginView: React.FC<YoutubePluginViewProps> = ({
                 className={classNames('youtnote-plugin__plugin-container', {
                     'youtnote-plugin__iframe-sticky': isPinnedLayout,
                     'youtnote-plugin__is-resizing': isResizing,
-                    'youtnote-plugin__disabled': !isPlayerReady,
+                    'youtnote-plugin__disabled': !isPlayerReady && !hasPlaybackProgress,
                     // While a note is being edited the player shrinks to a strip
                     // instead of being replaced by a second (reloading) copy.
                     'youtnote-plugin__focus-editing': isFocusEditing,

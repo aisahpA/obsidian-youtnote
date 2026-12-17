@@ -91,6 +91,7 @@ interface Harness {
     adapter: YouTubeIframeAdapter;
     onReady: ReturnType<typeof vi.fn>;
     onError: ReturnType<typeof vi.fn>;
+    onLoadProgress: ReturnType<typeof vi.fn>;
     commands(): { func: string; args: unknown[] }[];
     deliver(data: unknown): void;
     fireIframeLoad(): void;
@@ -142,14 +143,17 @@ function makeHarness(shellMode = false, proxyShellUrl?: string): Harness {
     };
     const onReady = vi.fn();
     const onError = vi.fn();
+    const onLoadProgress = vi.fn();
     const adapter = new YouTubeIframeAdapter(
         iframe as unknown as HTMLIFrameElement,
         'videoA000000',
         onReady,
         onError,
-        proxyShellUrl === undefined
-            ? { shellMode }
-            : { shellMode, proxyShellUrl },
+        {
+            shellMode,
+            ...(proxyShellUrl === undefined ? {} : { proxyShellUrl }),
+            onLoadProgress,
+        },
     );
     const commands = () => contentWindow.postMessage.mock.calls
         .map(call => JSON.parse(call[0] as string) as { event: string; func: string; args: unknown[] })
@@ -162,6 +166,7 @@ function makeHarness(shellMode = false, proxyShellUrl?: string): Harness {
         adapter,
         onReady,
         onError,
+        onLoadProgress,
         commands,
         deliver(data) {
             win.dispatch('message', { source: contentWindow, data: JSON.stringify(data) });
@@ -284,6 +289,25 @@ describe('YouTubeIframeAdapter event-driven load readiness', () => {
         const h = await readyAdapter();
         h.deliverInfo({ playerState: STATE.UNSTARTED, videoData: { errorCode: 'auth' } });
         expect(h.onError).toHaveBeenCalledWith('auth');
+    });
+
+    it('reports ad playback progress once without settling the load', async () => {
+        const h = await readyAdapter();
+        let resolved = false;
+        const pending = h.adapter.loadVideo('videoB000000').then(() => { resolved = true; });
+        await h.timers.pump(0);
+        h.deliverInfo({ currentTime: 0 });
+        expect(h.onLoadProgress).not.toHaveBeenCalled();
+        h.deliverInfo({ currentTime: 0.5 });
+        expect(h.onLoadProgress).toHaveBeenCalledTimes(1);
+        expect(resolved).toBe(false);
+        h.deliverInfo({ currentTime: 1.2 });
+        expect(h.onLoadProgress).toHaveBeenCalledTimes(1);
+        h.deliverInfo({ playerState: STATE.PLAYING });
+        await pending;
+        expect(resolved).toBe(true);
+        h.deliverInfo({ currentTime: 2 });
+        expect(h.onLoadProgress).toHaveBeenCalledTimes(1);
     });
 
     it('pauses and unmutes a timed-out load when PLAYING finally arrives', async () => {

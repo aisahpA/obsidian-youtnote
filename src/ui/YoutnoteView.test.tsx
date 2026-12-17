@@ -1744,14 +1744,14 @@ describe('revealing a just-added note after editing (pinned player)', () => {
         // last one is "painted" so the list renders its notes unmounted.
         hooks.values.length = 0;
         hooks.values.push(
-            '', false, null, null, '', false, false, null, null,
+            '', false, null, null, false, '', false, false, null, null,
             null, false, null, {}, null, null, null, null, null, null,
             null, null, null, null, null, null, null, null, false, null,
             null, { painted: true },
         );
-        // `expandedNoteIds` (slot 12) is read on every render, so it cannot be
-        // null; slot 11 is the lit row (`currentNoteId`).
-        hooks.values[12] = new Set();
+        // `expandedNoteIds` (slot 13) is read on every render, so it cannot be
+        // null; slot 12 is the lit row (`currentNoteId`).
+        hooks.values[13] = new Set();
     });
 
     afterEach(() => {
@@ -1772,7 +1772,7 @@ describe('revealing a just-added note after editing (pinned player)', () => {
         });
         onClick();
         const container = attachContainer(renderView(props));
-        expect(testHooksValues()[13]).toEqual(expect.any(String));
+        expect(testHooksValues()[14]).toEqual(expect.any(String));
 
         (findNoteItems(renderView(props))[0].props!.onCancelEdit as () => void)();
         flushFrames();

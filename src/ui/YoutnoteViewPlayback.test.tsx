@@ -130,6 +130,7 @@ class FakeAdapter {
     pendingLoads: { videoId: string; resolve: () => void; reject: (e: unknown) => void }[] = [];
     private onReady: () => void;
     private onError: ((code: number) => void) | undefined;
+    private onLoadProgress: (() => void) | undefined;
 
     loadVideo = vi.fn((videoId: string) => {
         this.videoId = videoId;
@@ -148,11 +149,18 @@ class FakeAdapter {
     getDuration = vi.fn(async () => this.duration);
     getPlayerState = vi.fn(async () => this.playerState);
 
-    constructor(iframe: unknown, videoId: string, onReady: () => void, onError?: (code: number) => void) {
+    constructor(
+        iframe: unknown,
+        videoId: string,
+        onReady: () => void,
+        onError?: (code: number) => void,
+        options?: { onLoadProgress?: () => void },
+    ) {
         this.iframe = iframe;
         this.videoId = videoId;
         this.onReady = onReady;
         this.onError = onError;
+        this.onLoadProgress = options?.onLoadProgress;
         FakeAdapter.instances.push(this);
     }
 
@@ -166,6 +174,9 @@ class FakeAdapter {
     simulateReady() {
         this.ready = true;
         this.onReady();
+    }
+    simulateLoadProgress() {
+        this.onLoadProgress?.();
     }
     simulateError(code: number) { this.onError?.(code); }
     emitTime(time: number) {
@@ -1218,6 +1229,32 @@ describe('video additions select automatically, never manually', () => {
         const selectCall = spy.mock.calls[spy.mock.calls.length - 1];
         expect(selectCall).toEqual([VID_A]);
         expect(adapter.play).not.toHaveBeenCalled();
+        mounted.unmount();
+    });
+});
+
+describe('player loading surface', () => {
+    it('hides the loading gate on ad progress without settling the load', async () => {
+        const mounted = mount(makeProps());
+        const adapter = lastAdapter();
+        mounted.rerender({});
+        expect(findByClass(lastTree, 'youtnote-plugin__loading-container')).not.toBeNull();
+
+        adapter.simulateReady();
+        await tick();
+        mounted.rerender({});
+        expect(findByClass(lastTree, 'youtnote-plugin__loading-container')).not.toBeNull();
+        expect(findByClass(lastTree, 'youtnote-plugin__plugin-container')?.props?.className)
+            .toContain('youtnote-plugin__disabled');
+
+        adapter.simulateLoadProgress();
+        mounted.rerender({});
+        expect(findByClass(lastTree, 'youtnote-plugin__loading-container')).toBeNull();
+        expect(findByClass(lastTree, 'youtnote-plugin__plugin-container')?.props?.className)
+            .not.toContain('youtnote-plugin__disabled');
+        expect(adapter.loadVideo).toHaveBeenCalledWith(YT_A);
+        expect(adapter.play).not.toHaveBeenCalled();
+
         mounted.unmount();
     });
 });

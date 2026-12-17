@@ -60,6 +60,7 @@ export class YouTubeIframeAdapter implements PlayerAdapter {
     private videoId: string;
     private onReadyCallback: () => void;
     private onErrorCallback: ((errorCode: number | string) => void) | undefined;
+    private onLoadProgressCallback: (() => void) | undefined;
     private destroyed: boolean = false;
     private ready: boolean = false;
     private ownerWindow: Window;
@@ -87,6 +88,8 @@ export class YouTubeIframeAdapter implements PlayerAdapter {
     private pendingLoadErrorHandler: ((errorCode: number | string) => void) | null = null;
     /** Resolves the in-flight load when the player reports PLAYING / PAUSED / ENDED. */
     private pendingLoadStateHandler: ((state: number) => void) | null = null;
+    /** Whether the current pending load has already reported playback progress (e.g. an ad). */
+    private loadProgressNotified: boolean = false;
     /**
      * Set when a load timed out before the player reported PLAYING: we sent mute
      * and have not restored it yet. A later PLAYING (the load's delayed
@@ -127,12 +130,13 @@ export class YouTubeIframeAdapter implements PlayerAdapter {
         videoId: string,
         onReady: () => void,
         onError?: (errorCode: number | string) => void,
-        options?: { shellMode?: boolean; proxyShellUrl?: string },
+        options?: { shellMode?: boolean; proxyShellUrl?: string; onLoadProgress?: () => void },
     ) {
         this.iframeElement = iframeElement;
         this.videoId = videoId;
         this.onReadyCallback = onReady;
         this.onErrorCallback = onError;
+        this.onLoadProgressCallback = options?.onLoadProgress;
         this.shellMode = options?.shellMode === true;
         this.ownerWindow = iframeElement.ownerDocument.defaultView ?? window;
 
@@ -380,6 +384,16 @@ export class YouTubeIframeAdapter implements PlayerAdapter {
                         this.handleLoadPlayerState(info.playerState);
                     }
                     if (typeof info.muted === 'boolean') this.cachedMuted = info.muted;
+                    if (
+                        this.pendingLoadStateHandler !== null
+                        && !this.loadProgressNotified
+                        && typeof info.currentTime === 'number'
+                        && info.currentTime > 0
+                        && info.playerState !== YT_STATE.PLAYING
+                    ) {
+                        this.loadProgressNotified = true;
+                        this.onLoadProgressCallback?.();
+                    }
                 }
                 break;
             }
@@ -442,6 +456,7 @@ export class YouTubeIframeAdapter implements PlayerAdapter {
         this.pendingLoadCancel?.();
         this.pendingLoadCancel = null;
         this.pendingLoadStateHandler = null;
+        this.loadProgressNotified = false;
         this.clearPendingAutoPause(true);
 
         const isReady = await this.waitForReady();
@@ -487,6 +502,7 @@ export class YouTubeIframeAdapter implements PlayerAdapter {
             const cancel = () => {
                 if (settled) return;
                 settled = true;
+                this.loadProgressNotified = false;
                 stopTimeout();
                 clearStateHandler();
                 this.pendingLoadErrorHandler = null;
@@ -500,6 +516,7 @@ export class YouTubeIframeAdapter implements PlayerAdapter {
             const finish = (unmute: boolean) => {
                 if (settled) return;
                 settled = true;
+                this.loadProgressNotified = false;
                 stopTimeout();
                 clearStateHandler();
                 this.pendingLoadErrorHandler = null;
@@ -512,6 +529,7 @@ export class YouTubeIframeAdapter implements PlayerAdapter {
             const fail = (errorCode: number | string) => {
                 if (settled) return;
                 settled = true;
+                this.loadProgressNotified = false;
                 stopTimeout();
                 clearStateHandler();
                 this.pendingLoadErrorHandler = null;
