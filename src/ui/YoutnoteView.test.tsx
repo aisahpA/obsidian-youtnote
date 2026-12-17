@@ -580,7 +580,6 @@ describe('transcript back-to-top button', () => {
 
     const CONTAINER = 'youtnote-plugin__plugin-container';
     const HEADER = 'youtnote-plugin__note-list-header';
-    const ACTIONS = 'youtnote-plugin__note-list-action-btns-container';
     const SCROLL_TOP_BTN = 'youtnote-plugin__transcript-scroll-top-btn';
     const SYNC_BTN = 'youtnote-plugin__transcript-sync-btn';
     const SEARCH_INPUT = 'youtnote-plugin__note-search-input';
@@ -1711,13 +1710,13 @@ describe('revealing a just-added note after editing (pinned player)', () => {
 
     beforeEach(() => {
         rafQueue = [];
-        vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => {
-            rafQueue.push(cb);
-            return rafQueue.length;
-        });
         // The reveal measures from the pinned strip, so the player card has to
         // report itself as `position: sticky`.
         vi.stubGlobal('window', {
+            requestAnimationFrame: (cb: FrameRequestCallback) => {
+                rafQueue.push(cb);
+                return rafQueue.length;
+            },
             getComputedStyle: (el: { style?: { position?: string } }) => ({ position: el?.style?.position ?? 'static' }),
         });
         // jsx-runtime hands component props the node renders from; marking it
@@ -1936,7 +1935,7 @@ describe('phone full screen toggle', () => {
     });
 
     it('folds the video for search in the mode, as the pinned layout does', () => {
-        vi.stubGlobal('requestAnimationFrame', () => 0);
+        vi.stubGlobal('window', { requestAnimationFrame: () => 0 });
         Platform.isMobile = true;
         const { props } = makeProps({
             settings: { pinOnPhone: false },
@@ -2196,7 +2195,7 @@ describe('mobile pinned transcript toolbar', () => {
     });
 
     it('keeps the list and card switches while searching and drops the rest', () => {
-        vi.stubGlobal('requestAnimationFrame', () => 0);
+        vi.stubGlobal('window', { requestAnimationFrame: () => 0 });
         Platform.isMobile = true;
         const { props } = makeProps({
             videos: [videoWithTranscript()],
@@ -2234,7 +2233,7 @@ describe('mobile pinned transcript toolbar', () => {
     });
 
     it('folds the video for the captions search and only keeps its exit', () => {
-        vi.stubGlobal('requestAnimationFrame', () => 0);
+        vi.stubGlobal('window', { requestAnimationFrame: () => 0 });
         const { props } = makeProps({
             videos: [videoWithTranscript()],
             settings: { pinOnPhone: true },
@@ -2269,7 +2268,7 @@ describe('mobile pinned transcript toolbar', () => {
     });
 
     it('re-draws the follow icon after leaving the captions search', () => {
-        vi.stubGlobal('requestAnimationFrame', () => 0);
+        vi.stubGlobal('window', { requestAnimationFrame: () => 0 });
         const { props } = makeProps({
             videos: [videoWithTranscript()],
             settings: { pinOnPhone: true },

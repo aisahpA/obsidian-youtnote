@@ -53,8 +53,6 @@ function revealEditor(el: HTMLElement, owner?: HTMLElement): void {
     const lead = margin * 3;
 
     const rect = el.getBoundingClientRect();
-    // A caret is one line tall; a block element only has to have its top in view.
-    const tall = rect.height > 48;
     const below = rect.top > bandBottom - margin;
     const above = rect.top < bandTop + margin;
     if (!below && !above) return;
@@ -101,8 +99,6 @@ function revealEditor(el: HTMLElement, owner?: HTMLElement): void {
         if (!el.isConnected) return;
         const now = el.getBoundingClientRect();
         const bottom = (activeWindow.visualViewport?.height ?? activeWindow.innerHeight) - margin;
-        const liveStrip = stickyStrip(scroller);
-        const top = liveStrip ? Math.max(0, liveStrip.getBoundingClientRect().bottom) : 0;
         if (now.top > bottom) {
             target.scrollBy({ top: now.top - bottom + margin + lead });
         }

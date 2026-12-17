@@ -168,8 +168,6 @@ export const YoutubePluginView: React.FC<YoutubePluginViewProps> = ({
         () => activeVideoNotes.some(n => n.isGeneral === true || n.timestampSec === -1),
         [activeVideoNotes]
     );
-    const maxDuration = activeVideo?.durationSec || 0;
-
     // State for notes search (active video only)
     const [searchQuery, setSearchQuery] = useState('');
     /**
@@ -188,8 +186,8 @@ export const YoutubePluginView: React.FC<YoutubePluginViewProps> = ({
             const container = containerRef.current;
             if (container) container.scrollTop = searchStartScrollRef.current;
         };
-        requestAnimationFrame(() => {
-            requestAnimationFrame(restore);
+        window.requestAnimationFrame(() => {
+            window.requestAnimationFrame(restore);
         });
     }, []);
 
@@ -427,8 +425,8 @@ export const YoutubePluginView: React.FC<YoutubePluginViewProps> = ({
         // row has taken its reading height back (a taller/shorter card moves
         // the exact offset by a few pixels).
         apply();
-        requestAnimationFrame(() => {
-            requestAnimationFrame(apply);
+        window.requestAnimationFrame(() => {
+            window.requestAnimationFrame(apply);
         });
     }, []);
     const restoreEditScroll = useCallback(() => {
@@ -478,12 +476,12 @@ export const YoutubePluginView: React.FC<YoutubePluginViewProps> = ({
         }
         // Applied only after React has swapped the editing layout back, else
         // the measurement is taken against the still-short list.
-        requestAnimationFrame(() => {
-            requestAnimationFrame(() => {
+        window.requestAnimationFrame(() => {
+            window.requestAnimationFrame(() => {
                 apply();
                 // Second pass after the row re-rendered, so a card that grew
                 // back to its reading height does not leave the anchor low.
-                requestAnimationFrame(() => {
+                window.requestAnimationFrame(() => {
                     apply();
                 });
             });
@@ -1924,7 +1922,7 @@ export const YoutubePluginView: React.FC<YoutubePluginViewProps> = ({
                                             // scrolled up behind the search field.
                                             if (list) list.scrollTop = 0;
                                             if (containerRef.current) containerRef.current.scrollTop = 0;
-                                            requestAnimationFrame(() => {
+                                            window.requestAnimationFrame(() => {
                                                 if (containerRef.current) containerRef.current.scrollTop = 0;
                                             });
                                         }}
