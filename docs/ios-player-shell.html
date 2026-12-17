@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; frame-src https://www.youtube-nocookie.com https://www.youtube.com https://consent.youtube.com; base-uri 'none'; form-action 'none'; object-src 'none'; connect-src 'none'">
 <title>Youtnote player</title>
 <style>
 html,body{margin:0;height:100%;background:#000;overflow:hidden}
@@ -10,37 +11,6 @@ iframe{display:block;width:100%;height:100%;border:0}
 </style>
 </head>
 <body>
-<script>
-/* Youtnote's iOS playback shell.
-   Obsidian on iOS is a Capacitor app on capacitor://localhost, and WKWebView
-   adds no Referer to subresource requests from a non-http(s) parent (WebKit
-   bug 169846). YouTube requires a Referer on embed requests since 2025-07-07,
-   so a direct embed fails with error 153. This page is served from real https,
-   so the nested YouTube iframe gets an https parent and the Referer is sent.
-   enablejsapi lets the plugin seek/play/pause, unlike Obsidian's shell which
-   can only reload. Messages are relayed verbatim in YouTube iframe API format. */
-(function(){
-var YT='https://www.youtube-nocookie.com',q=new URLSearchParams(location.search),v=q.get('v');
-if(!v){document.body.textContent='youtnote-shell: missing "v" parameter';return}
-// Report readiness now: waiting for YouTube to initialise would look like a
-// broken address and make the plugin fall back.
-parent.postMessage(JSON.stringify({event:'youtnote-shell-ready'}),'*');
-var start=parseInt(q.get('start')||'0',10);if(!isFinite(start)||start<0)start=0;
-var f=document.createElement('iframe');
-f.src=YT+'/embed/'+encodeURIComponent(v)+'?enablejsapi=1&origin='+encodeURIComponent(location.origin)+'&playsinline=1&rel=0&autoplay=0'+(start>0?'&start='+start:'');
-f.allow='accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share';
-f.setAttribute('referrerpolicy','strict-origin-when-cross-origin');
-f.allowFullscreen=true;
-document.body.appendChild(f);
-// Report again once the inner window is ready; `load` alone fires too early.
-f.addEventListener('load',function(){parent.postMessage(JSON.stringify({event:'youtnote-shell-ready'}),'*')});
-// Match by e.source, not e.origin: the host WebView is capacitor://localhost
-// and cross-scheme origin checks can drop messages.
-addEventListener('message',function(e){
-if(e.source===f.contentWindow){parent.postMessage(e.data,'*');return}
-if(e.source===parent&&f.contentWindow)f.contentWindow.postMessage(e.data,YT)
-})
-})();
-</script>
+<script src="ios-player-shell.js?sh=2"></script>
 </body>
 </html>
