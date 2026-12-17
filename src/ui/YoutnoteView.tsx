@@ -14,6 +14,7 @@ import { NoteListItem } from './NoteListItem';
 import { TranscriptListItem } from './TranscriptListItem';
 import { useStableCallback } from './useStableCallback';
 import { AlertModal, AIGenerationModal, ConfirmModal, MISSING_AI_API_KEY_MESSAGE, showAISetupModal } from './MessageBoxes';
+import { PasteTranscriptModal } from './PasteTranscriptModal';
 import { getAINoteGenerationSetupError } from '../ai/registry';
 import { showYoutnoteNotice } from '../notices';
 import { YoutubePluginViewProps } from '../types';
@@ -1500,6 +1501,31 @@ export const YoutubePluginView: React.FC<YoutubePluginViewProps> = ({
         ).open();
     };
 
+    const handlePasteTranscript = () => {
+        if (readOnly || !activeVideoId || !activeVideo) return;
+        const guard = renderMutationGuard;
+        const targetVideoId = activeVideoId;
+
+        new PasteTranscriptModal(
+            app,
+            activeTranscript.length,
+            activeVideo.durationSec,
+            (entries) => {
+                if (!guard() || readOnly) return;
+                onCancelVideoTasks(targetVideoId, 'transcript');
+                onUpdateVideos(videosRef.current.map(video => {
+                    if (video.id !== targetVideoId) return video;
+                    return { ...video, transcript: entries };
+                }));
+                setActiveTranscriptIndex(null);
+                setEditingTranscriptIndex(null);
+                setSearchQuery('');
+                setFollowTranscriptPlayback(true);
+                setCaptionCenterRequest(null);
+            },
+        ).open();
+    };
+
     const handleDeleteTranscript = () => {
         const guard = renderMutationGuard;
         if (readOnly || !activeVideoId || !hasTranscript) return;
@@ -2122,6 +2148,21 @@ export const YoutubePluginView: React.FC<YoutubePluginViewProps> = ({
         />
     ) : null;
 
+    const transcriptPasteButton = !readOnly ? (
+        <button
+            ref={(el) => {
+                if (el) {
+                    el.empty();
+                    setIcon(el, 'clipboard-paste');
+                }
+            }}
+            className="youtnote-plugin__small-btn"
+            onClick={handlePasteTranscript}
+            disabled={isFetchingTranscript}
+            aria-label="Paste transcript"
+        />
+    ) : null;
+
     const transcriptDeleteButton = hasTranscript && !readOnly ? (
         <button
             ref={(el) => {
@@ -2188,6 +2229,7 @@ export const YoutubePluginView: React.FC<YoutubePluginViewProps> = ({
     const transcriptHeaderButtons = transcriptActionsPinned ? (
         <>
             {transcriptRefetchButton}
+            {transcriptPasteButton}
             {transcriptDeleteButton}
             {aiGenerateButton}
         </>
@@ -2205,6 +2247,7 @@ export const YoutubePluginView: React.FC<YoutubePluginViewProps> = ({
                 aria-label="Back to notes"
             />
             {transcriptRefetchButton}
+            {transcriptPasteButton}
             {transcriptDeleteButton}
             {hasTranscript && (
                 <button

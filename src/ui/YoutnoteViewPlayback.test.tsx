@@ -87,6 +87,11 @@ vi.mock('./NoteListItem', () => ({ NoteListItem: () => null }));
 vi.mock('./TranscriptListItem', () => ({ TranscriptListItem: () => null }));
 vi.mock('../ai/registry', () => ({ getAINoteGenerationSetupError: () => null }));
 vi.mock('../notices', () => ({ showYoutnoteNotice: vi.fn() }));
+vi.mock('./PasteTranscriptModal', () => ({
+    PasteTranscriptModal: class {
+        open() {}
+    },
+}));
 
 vi.mock('./MessageBoxes', () => {
     class FakeAlertModal {

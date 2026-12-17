@@ -1,6 +1,6 @@
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest';
 import { Platform, setIcon } from 'obsidian';
-import type { Note, Video } from '../types';
+import type { Note, TranscriptEntry, Video } from '../types';
 import { calculateTotalWords, calculateTotalCharacters } from '../utils';
 import { isPlayerPlaying, seekToSelection } from '../playback';
 
@@ -81,6 +81,11 @@ vi.mock('../notices', () => ({ showYoutnoteNotice: vi.fn() }));
 
 const alertOpens: unknown[][] = [];
 const confirmInstances: { onConfirm: () => void }[] = [];
+const pasteModalInstances: {
+    existingCount: number;
+    durationSec: number | undefined;
+    onSubmit: (entries: TranscriptEntry[]) => void;
+}[] = [];
 
 vi.mock('./MessageBoxes', () => ({
     AlertModal: class {
@@ -98,6 +103,20 @@ vi.mock('./MessageBoxes', () => ({
     AIGenerationModal: class {},
     MISSING_AI_API_KEY_MESSAGE: 'missing-key',
     showAISetupModal: vi.fn(),
+}));
+
+vi.mock('./PasteTranscriptModal', () => ({
+    PasteTranscriptModal: class {
+        constructor(
+            _app: unknown,
+            existingCount: number,
+            durationSec: number | undefined,
+            onSubmit: (entries: TranscriptEntry[]) => void,
+        ) {
+            pasteModalInstances.push({ existingCount, durationSec, onSubmit });
+        }
+        open() {}
+    },
 }));
 
 const { YoutubePluginView, NOTE_REVEAL_GAP, applyMobileFullscreenChrome } = await import('./YoutnoteView');
@@ -251,6 +270,7 @@ function resetTestState() {
     vi.clearAllMocks();
     alertOpens.length = 0;
     confirmInstances.length = 0;
+    pasteModalInstances.length = 0;
     noteSeq = 0;
     const hooks = testHooks();
     hooks.values.length = 0;
@@ -2112,8 +2132,8 @@ describe('mobile pinned transcript toolbar', () => {
         expect(rowButtons[0].props!.className).toContain(SYNC_BTN);
         expect(rowButtons[1].props!['aria-label']).toBe('Show notes');
         expect(rowButtons[2].props!['aria-label']).toBe('Enter full screen');
-        // The header keeps only the three rare actions: re-fetch, delete, AI.
-        expect(headerButtons(tree)).toHaveLength(3);
+        // The header keeps only the rare actions: re-fetch, paste, delete, AI.
+        expect(headerButtons(tree)).toHaveLength(4);
     });
 
     it('keeps the search in the band and the buttons in the header when the phone does not pin', () => {
@@ -2127,21 +2147,27 @@ describe('mobile pinned transcript toolbar', () => {
         expect(collectByClass(row, SEARCH_INPUT)).toHaveLength(1);
         expect(collectByClass(row, SYNC_BTN)).toHaveLength(0);
         expect(collectByClass(tree, SYNC_BTN)).toHaveLength(1);
-        // Back, re-fetch, delete, following, AI, full screen: no row to hand
+        // Back, re-fetch, paste, delete, following, AI, full screen: no row to hand
         // anything to.
-        expect(headerButtons(tree)).toHaveLength(6);
+        expect(headerButtons(tree)).toHaveLength(7);
     });
 
-    it('leaves the transcript alone while there is nothing to act on', () => {
+    it('offers paste even when the video has no captions yet', () => {
         const { props } = makeProps({ videos: [makeVideo()], settings: { pinOnPhone: true } });
         const tree = openTranscript(props);
 
         expect(collectByClass(tree, TOOL_ROW)).toHaveLength(0);
-        // Without captions there is no row, so the header keeps the way back
-        // (and full screen, which has no row to live in either).
+        // Without captions there is no row, so the header keeps the way back,
+        // paste, AI and full screen (which has no row to live in either).
         const header = headerButtons(tree);
-        expect(header).toHaveLength(3);
+        expect(header).toHaveLength(4);
         expect(header[0].props!['aria-label']).toBe('Back to notes');
+        const pasteButton = header.find(b => b.props!['aria-label'] === 'Paste transcript');
+        expect(pasteButton).toBeDefined();
+
+        (pasteButton!.props!.onClick as () => void)();
+        expect(pasteModalInstances).toHaveLength(1);
+        expect(pasteModalInstances[0].existingCount).toBe(0);
     });
 
     it('never leaves the band row behind on desktop', () => {
@@ -2153,7 +2179,7 @@ describe('mobile pinned transcript toolbar', () => {
         expect(collectByClass(tree, TOOL_ROW)).toHaveLength(1);
         expect(collectByClass(tree, SYNC_BTN)).toHaveLength(1);
         // No full screen on desktop.
-        expect(headerButtons(tree)).toHaveLength(5);
+        expect(headerButtons(tree)).toHaveLength(6);
     });
 
     it('moves the row into the card when the user turns pinning on', () => {
@@ -2166,7 +2192,40 @@ describe('mobile pinned transcript toolbar', () => {
         expect(cardRow(tree)).toBeDefined();
         expect(collectByClass(tree, TOOL_ROW)).toHaveLength(1);
         // The header no longer needs the switch or following, only the rare set.
-        expect(headerButtons(tree)).toHaveLength(3);
+        expect(headerButtons(tree)).toHaveLength(4);
+    });
+
+    it('opens the paste modal and replaces the current transcript', () => {
+        const { props } = makeProps({ videos: [videoWithTranscript()], settings: { pinOnPhone: true } });
+        const tree = openTranscript(props);
+        const [pasteButton] = headerButtons(tree).filter(b => b.props!['aria-label'] === 'Paste transcript');
+        expect(pasteButton).toBeDefined();
+
+        (pasteButton.props!.onClick as () => void)();
+
+        expect(pasteModalInstances).toHaveLength(1);
+        const instance = pasteModalInstances[0];
+        expect(instance.existingCount).toBe(2);
+        expect(instance.durationSec).toBe(600);
+
+        const nextTranscript: TranscriptEntry[] = [{ startMs: 500, text: 'new caption' }];
+        instance.onSubmit(nextTranscript);
+
+        expect(props.onCancelVideoTasks).toHaveBeenCalledWith(VIDEO_ID, 'transcript');
+        expect(props.onUpdateVideos).toHaveBeenCalledWith([
+            expect.objectContaining({ id: VIDEO_ID, transcript: nextTranscript }),
+        ]);
+    });
+
+    it('does not offer paste when the view is read-only', () => {
+        const { props } = makeProps({
+            videos: [videoWithTranscript()],
+            settings: { pinOnPhone: true },
+            readOnly: true,
+        });
+        const tree = openTranscript(props);
+
+        expect(headerButtons(tree).some(b => b.props!['aria-label'] === 'Paste transcript')).toBe(false);
     });
 
     it('pins the clear button with the search field', () => {

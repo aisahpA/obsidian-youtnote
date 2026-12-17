@@ -2582,6 +2582,59 @@ button.youtnote-plugin__add-btn {
     font-weight: var(--font-semibold);
 }
 
+.youtnote-plugin__paste-transcript-warning {
+    margin-bottom: var(--size-4-3);
+    color: var(--text-warning);
+    line-height: 1.5;
+}
+
+.youtnote-plugin__paste-transcript-input {
+    box-sizing: border-box;
+    width: 100%;
+    min-height: 240px;
+    resize: vertical;
+    font-family: var(--font-monospace);
+    font-size: var(--font-ui-small);
+    line-height: 1.5;
+}
+
+.youtnote-plugin__paste-transcript-preview {
+    min-height: 4.5em;
+    margin: var(--size-4-3) 0 var(--size-4-4);
+    color: var(--text-muted);
+    font-size: var(--font-ui-small);
+    line-height: 1.5;
+}
+
+.youtnote-plugin__paste-transcript-count {
+    margin-bottom: var(--size-2-2);
+    color: var(--text-normal);
+}
+
+.youtnote-plugin__paste-transcript-row {
+    display: flex;
+    gap: var(--size-4-2);
+    align-items: baseline;
+    padding: var(--size-2-1) 0;
+    border-top: 1px solid var(--background-modifier-border);
+}
+
+.youtnote-plugin__paste-transcript-time {
+    flex-shrink: 0;
+    font-variant-numeric: tabular-nums;
+}
+
+.youtnote-plugin__paste-transcript-text {
+    overflow: hidden;
+    color: var(--text-normal);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.youtnote-plugin__paste-transcript-more {
+    margin-top: var(--size-2-2);
+}
+
 .youtnote-plugin__base-modal-buttons {
     display: flex;
     justify-content: flex-end;
