@@ -8,6 +8,7 @@ import type { AIProviderId, ConfiguredAIProviderId } from "./ai/types";
 import { URI_SCHEME_GUIDE_URL } from "./constants";
 
 export const DEFAULT_SETTINGS: PluginSettings = {
+	loadVideoOnOpen: true,
 	autoplayOnNoteSelect: false,
 	autoplayOnVideoSelect: false,
 	newLineTrigger: 'shift+enter',
@@ -88,6 +89,12 @@ export function mergePluginSettings(raw: unknown): PluginSettings {
 	// One switch covers every "jump to a timestamp" gesture. A file saved by an
 	// older version may still carry the separate caption flag; either flag being
 	// on keeps the merged switch on.
+	// Unlike the other flags this one defaults to on, so a saved file that
+	// predates the setting must inherit that default rather than be coerced
+	// to false. Only an explicitly stored boolean turns it off.
+	merged.loadVideoOnOpen = typeof source.loadVideoOnOpen === 'boolean'
+		? source.loadVideoOnOpen
+		: DEFAULT_SETTINGS.loadVideoOnOpen;
 	merged.autoplayOnNoteSelect = source.autoplayOnNoteSelect === true
 		|| source.autoplayOnCaptionSelect === true;
 	delete (merged as unknown as Record<string, unknown>).autoplayOnCaptionSelect;
@@ -150,7 +157,7 @@ export async function refreshAIModelList(
 
 type ToggleKey = keyof Pick<
 	PluginSettings,
-	'pinOnPhone' | 'autoplayOnNoteSelect' | 'autoplayOnVideoSelect' | 'openExportedFile' | 'showNoteStats' | 'autoScrollTranscript' | 'switchToNotesAfterTranscriptNote' | 'rememberPlaybackPosition' | 'uriSchemeEnabled'
+	'pinOnPhone' | 'loadVideoOnOpen' | 'autoplayOnNoteSelect' | 'autoplayOnVideoSelect' | 'openExportedFile' | 'showNoteStats' | 'autoScrollTranscript' | 'switchToNotesAfterTranscriptNote' | 'rememberPlaybackPosition' | 'uriSchemeEnabled'
 >;
 
 type Desc = string | (() => string | DocumentFragment);
@@ -219,6 +226,12 @@ const SETTING_DEFINITIONS: SettingGroupDef[] = [
 		heading: 'Behavior',
 		subtitle: 'Configure plugin behavior and display options in your vault.',
 		items: [
+			{
+				kind: 'toggle',
+				name: 'Load video when opening a file',
+				desc: 'When on, opening a youtnote loads the video right away. When off, the file opens with notes only, and the video loads when you press play or click a timestamp.',
+				key: 'loadVideoOnOpen',
+			},
 			{
 				kind: 'toggle',
 				name: 'Autoplay when jumping to a timestamp',

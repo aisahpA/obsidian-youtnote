@@ -1,6 +1,6 @@
 import { describe, expect, it, vi, beforeEach } from 'vitest';
 import { PlaybackPositionMemory } from '../playback';
-import type { Note, PluginSettings, Video, VideoId, VideoSelectionRequest, VideoSelectionSource } from '../types';
+import type { Note, NoteId, PluginSettings, Video, VideoId, VideoSelectionRequest, VideoSelectionSource } from '../types';
 
 interface EffectSlot {
     cb: () => void | (() => void);
@@ -228,6 +228,7 @@ function makeVideo(id: VideoId, ytId: string): Video {
 function makeSettings(overrides: Partial<PluginSettings> = {}): PluginSettings {
     return {
         pinOnPhone: false,
+        loadVideoOnOpen: false,
         autoplayOnNoteSelect: false,
         autoplayOnVideoSelect: false,
         newLineTrigger: 'shift+enter',
@@ -265,18 +266,20 @@ interface ViewProps {
 
 function makeProps(overrides: {
     videos?: Video[];
+    notes?: Note[];
     activeVideoId?: VideoId | null;
     settings?: PluginSettings;
     readOnly?: boolean;
 } = {}): ViewProps {
     const videos = overrides.videos ?? [makeVideo(VID_A, YT_A), makeVideo(VID_B, YT_B)];
+    const notes = overrides.notes ?? [];
     return {
         videos,
-        notes: [],
+        notes,
         activeVideoId: overrides.activeVideoId === undefined ? VID_A : overrides.activeVideoId,
         settings: overrides.settings ?? makeSettings(),
         app: { loadLocalStorage: () => null, saveLocalStorage: () => undefined },
-        view: { getMutationGuard: () => () => true, videos, notes: [] },
+        view: { getMutationGuard: () => () => true, videos, notes },
         videoTaskState: { transcriptPhase: null, aiPhase: null },
         videoSelectionRequest: null,
         setActiveVideoId: vi.fn(),
@@ -414,6 +417,18 @@ function lastAdapter(): FakeAdapter {
     return adapter;
 }
 
+/**
+ * Finds the player box's activate button in the rendered tree. Before the first
+ * play request the view builds no adapter, so tests that exercise the loaded
+ * player have to start it the way a user would.
+ */
+function activatePlayer(mounted: Mounted): void {
+    const button = findByClass(lastTree, 'youtnote-plugin__player-activate-btn');
+    expect(button).not.toBeNull();
+    fireHandler(button, 'onClick');
+    mounted.rerender({});
+}
+
 beforeEach(() => {
     FakeAdapter.instances.length = 0;
     hooks().values.length = 0;
@@ -438,11 +453,15 @@ async function mountWithAdapterLoaded(
     activeVideoId: VideoId | null = VID_A,
 ) {
     const mounted = mount(makeProps({ settings, videos, activeVideoId }));
+    activatePlayer(mounted);
     const adapter = lastAdapter();
     adapter.simulateReady();
     await tick();
     adapter.resolveLoad(adapter.videoId);
     await tick();
+    // Activating the player already asks it to play; the cases below are
+    // about what the selection and settings do after that point.
+    adapter.play.mockClear();
     return { mounted, adapter };
 }
 
@@ -748,11 +767,13 @@ describe('remember playback position - lifecycle', () => {
         FakeAdapter.instances.length = 0;
 
         const remounted = mount(makeProps());
+        activatePlayer(remounted);
         const adapter2 = lastAdapter();
         adapter2.simulateReady();
         await tick();
         adapter2.resolveLoad(adapter2.videoId);
         await tick();
+        adapter2.play.mockClear();
         expect(remounted.memory().get(YT_A)).not.toBe(120);
         expect(adapter2.seekAndPause).not.toHaveBeenCalled();
         adapter2.emitTime(400);
@@ -973,6 +994,7 @@ describe('autoplay on video select', () => {
 
     it('plays on the fresh not-ready adapter path after ready and load', async () => {
         const mounted = mount(makeProps({ settings: AUTOPLAY_ON() }));
+        activatePlayer(mounted);
         const adapter1 = lastAdapter();
         applySelection(mounted, VID_B, 'manual');
         await tick();
@@ -1150,11 +1172,13 @@ describe('autoplay on video select - failure and setting edge cases', () => {
     it('manual selection autoplays in read-only viewing mode', async () => {
         const mounted = mount(makeProps({ settings: AUTOPLAY_ON(), readOnly: true }));
         expect(mounted.props.readOnly).toBe(true);
+        activatePlayer(mounted);
         const adapter = lastAdapter();
         adapter.simulateReady();
         await tick();
         adapter.resolveLoad(adapter.videoId);
         await tick();
+        adapter.play.mockClear();
         selectFromList(mounted, VID_B);
         await tick();
         adapter.resolveLoad(YT_B);
@@ -1241,6 +1265,7 @@ describe('video additions select automatically, never manually', () => {
 describe('player loading surface', () => {
     it('hides the loading gate on ad progress without settling the load', async () => {
         const mounted = mount(makeProps());
+        activatePlayer(mounted);
         const adapter = lastAdapter();
         mounted.rerender({});
         expect(findByClass(lastTree, 'youtnote-plugin__loading-container')).not.toBeNull();
@@ -1249,17 +1274,154 @@ describe('player loading surface', () => {
         await tick();
         mounted.rerender({});
         expect(findByClass(lastTree, 'youtnote-plugin__loading-container')).not.toBeNull();
+        expect(findByClass(lastTree, 'youtnote-plugin__player-container')?.props?.className)
+            .toContain('youtnote-plugin__player-container--loading');
         expect(findByClass(lastTree, 'youtnote-plugin__plugin-container')?.props?.className)
-            .toContain('youtnote-plugin__disabled');
+            .not.toContain('youtnote-plugin__disabled');
 
         adapter.simulateLoadProgress();
         mounted.rerender({});
         expect(findByClass(lastTree, 'youtnote-plugin__loading-container')).toBeNull();
-        expect(findByClass(lastTree, 'youtnote-plugin__plugin-container')?.props?.className)
-            .not.toContain('youtnote-plugin__disabled');
+        expect(findByClass(lastTree, 'youtnote-plugin__player-container')?.props?.className)
+            .not.toContain('youtnote-plugin__player-container--loading');
         expect(adapter.loadVideo).toHaveBeenCalledWith(YT_A);
         expect(adapter.play).not.toHaveBeenCalled();
 
+        mounted.unmount();
+    });
+});
+
+const { NoteListItem: MockNoteListItem } = await import('./NoteListItem');
+
+describe('lazy player activation', () => {
+    it('builds no adapter or iframe src until the player is asked to play', () => {
+        const mounted = mount(makeProps());
+        expect(FakeAdapter.instances).toHaveLength(0);
+        const iframe = findByClass(lastTree, 'youtnote-plugin__iframe');
+        expect(iframe).not.toBeNull();
+        expect(iframe?.props?.src).toBeUndefined();
+        expect(findByClass(lastTree, 'youtnote-plugin__player-activate-btn')).not.toBeNull();
+        expect(findByClass(lastTree, 'youtnote-plugin__plugin-container')?.props?.className)
+            .not.toContain('youtnote-plugin__disabled');
+        expect(findByClass(lastTree, 'youtnote-plugin__loading-container')).toBeNull();
+        mounted.unmount();
+    });
+
+    it('clicking the placeholder activates the player and plays once loaded', async () => {
+        const mounted = mount(makeProps());
+        activatePlayer(mounted);
+        mounted.rerender({});
+        expect(FakeAdapter.instances).toHaveLength(1);
+        const adapter = lastAdapter();
+        // The loading surface covers the player while the notes pane stays live.
+        expect(findByClass(lastTree, 'youtnote-plugin__loading-container')).not.toBeNull();
+        expect(findByClass(lastTree, 'youtnote-plugin__player-container')?.props?.className)
+            .toContain('youtnote-plugin__player-container--loading');
+        expect(findByClass(lastTree, 'youtnote-plugin__plugin-container')?.props?.className)
+            .not.toContain('youtnote-plugin__disabled');
+        adapter.simulateReady();
+        await tick();
+        expect(adapter.loadVideo).toHaveBeenCalledWith(YT_A);
+        adapter.resolveLoad(YT_A);
+        await tick();
+        expect(adapter.play).toHaveBeenCalledTimes(1);
+        mounted.unmount();
+    });
+
+    it('a timestamp click activates the player and seeks once loaded', async () => {
+        const note: Note = {
+            id: 'n-lazy' as Note['id'],
+            videoId: VID_A,
+            timestampSec: 75,
+            bodyMarkdown: 'x',
+            createdAt: '2024-01-01T00:00:00.000Z',
+            updatedAt: '2024-01-01T00:00:00.000Z',
+        };
+        const mounted = mount(makeProps({ notes: [note] }));
+        // NoteListItem is mocked to null; invoke the view's note-seek path via
+        // the props the view hands it.
+        let onSeek: ((id: NoteId, ts: number) => void) | undefined;
+        walkVNodes(lastTree, vnode => {
+            if (onSeek || vnode.type !== MockNoteListItem) return;
+            const props = vnode.props as { onSeek?: (id: NoteId, ts: number) => void } | undefined;
+            if (typeof props?.onSeek === 'function') onSeek = props.onSeek;
+        });
+        expect(onSeek).toBeDefined();
+        onSeek!(note.id, 75);
+        await tick();
+        mounted.rerender({});
+        expect(FakeAdapter.instances).toHaveLength(1);
+        const adapter = lastAdapter();
+        adapter.simulateReady();
+        await tick();
+        adapter.resolveLoad(YT_A);
+        await tick();
+        // The default keeps autoplay off, so the timestamp lands paused.
+        expect(adapter.seekAndPause).toHaveBeenCalledWith(75);
+        mounted.unmount();
+    });
+
+    it('adding a note while the player is idle asks for the timestamp instead of loading video', async () => {
+        const mounted = mount(makeProps());
+        let onUpdateNotes: ((next: Note[]) => void) | undefined;
+        // The add button is a square tool button; find it by its class.
+        let addButton: VNodeLike | null = null;
+        walkVNodes(lastTree, vnode => {
+            const cls = vnode.props?.className;
+            if (typeof cls === 'string' && cls.includes('youtnote-plugin__add-note-btn')) addButton = vnode;
+        });
+        expect(addButton).not.toBeNull();
+        onUpdateNotes = mounted.props.onUpdateNotes as (next: Note[]) => void;
+        fireHandler(addButton, 'onClick');
+        await tick();
+        expect(FakeAdapter.instances).toHaveLength(0);
+        expect(onUpdateNotes).toHaveBeenCalledTimes(1);
+        const created = (mounted.props.onUpdateNotes as ReturnType<typeof vi.fn>).mock.calls[0][0] as Note[];
+        expect(created[0].timestampSec).toBe(0);
+        mounted.rerender({ notes: created });
+        // The new note opens at the timestamp step, not the body editor.
+        expect(hooks().values[18]).toBe(created[0].id);
+        mounted.unmount();
+    });
+
+    it('switching videos before activation only swaps the notes', async () => {
+        const mounted = mount(makeProps());
+        mounted.rerender({ activeVideoId: VID_B });
+        await tick();
+        expect(FakeAdapter.instances).toHaveLength(0);
+        expect(findByClass(lastTree, 'youtnote-plugin__player-activate-btn')).not.toBeNull();
+        mounted.unmount();
+    });
+
+    it('switching videos after activation keeps loading the new selection', async () => {
+        const { mounted, adapter } = await mountWithAdapterLoaded();
+        await switchTo(mounted, VID_B);
+        expect(adapter.loadVideo).toHaveBeenCalledWith(YT_B);
+        mounted.unmount();
+    });
+
+    it('loads the video on mount when loadVideoOnOpen is on', async () => {
+        const mounted = mount(makeProps({ settings: makeSettings({ loadVideoOnOpen: true }) }));
+        mounted.rerender({});
+        expect(FakeAdapter.instances).toHaveLength(1);
+        expect(findByClass(lastTree, 'youtnote-plugin__player-activate-btn')).toBeNull();
+        const adapter = lastAdapter();
+        adapter.simulateReady();
+        await tick();
+        adapter.resolveLoad(YT_A);
+        await tick();
+        expect(adapter.loadVideo).toHaveBeenCalledWith(YT_A);
+        mounted.unmount();
+    });
+
+    it('turning the setting on does not activate a player already on screen', async () => {
+        const mounted = mount(makeProps());
+        // A settings change re-renders the same mounted view; the initial value
+        // is read only at mount, so the open file stays note-only.
+        mounted.rerender({ settings: makeSettings({ loadVideoOnOpen: true }) });
+        await tick();
+        expect(FakeAdapter.instances).toHaveLength(0);
+        expect(findByClass(lastTree, 'youtnote-plugin__player-activate-btn')).not.toBeNull();
         mounted.unmount();
     });
 });

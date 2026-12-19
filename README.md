@@ -101,8 +101,8 @@ To go back to the upstream build, remove the plugin folder and install it again 
 ## Usage
 1. **Create a Youtnote file** via the ribbon icon or the `New youtnote` command. A file with `youtnote: true` frontmatter opens in the custom view.
 2. **Add videos** with the YouTube URL field. Duplicates are prevented automatically.
-3. **Select a video** to load it into the embedded iframe. Switching videos keeps the same player instance for smooth transitions.
-4. **Add notes** using the `+` (or keyboard shortcut): Youtnote auto-grabs the current playback time.
+3. **Select a video** to switch the notes shown. By default the video loads as soon as a file opens, keeping the same iframe instance while you switch videos. Turn off **Load video when opening a file** in settings to keep opening note-only: the player then starts from the play button in the player box or the first timestamp/caption click.
+4. **Add notes** using the `+` (or keyboard shortcut): once the player is running, Youtnote auto-grabs the current playback time. Before the player has been started, the new note opens at its timestamp field so notes never depend on video loading.
 5. **Edit in Live Preview** by double-clicking a note. Use the configured newline shortcut (`Enter` or `Shift+Enter`) to save.
    - Click a note to show the whole note; click again to fold it back to two lines.
    - The expand toggle in the notes header opens every visible note at once, and closes them all on the next click (it follows the search filter, so it only acts on what you can see).

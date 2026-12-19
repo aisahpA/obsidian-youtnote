@@ -172,7 +172,7 @@ function makeProps(overrides: {
     const props = {
         app: appStorage,
         view: { getMutationGuard: () => () => true, videos: overrides.videos ?? [makeVideo()] },
-        settings: { showNoteStats: overrides.showNoteStats ?? false, ...(overrides.settings ?? {}) },
+        settings: { showNoteStats: overrides.showNoteStats ?? false, loadVideoOnOpen: false, ...(overrides.settings ?? {}) },
         videos: overrides.videos ?? [makeVideo()],
         notes: overrides.notes ?? [],
         activeVideoId: overrides.activeVideoId === undefined ? VIDEO_ID : overrides.activeVideoId,
@@ -1326,19 +1326,15 @@ describe('note card hot zones', () => {
         expect((e.stopPropagation as ReturnType<typeof vi.fn>)).toHaveBeenCalled();
     });
 
-    it('seeks the player when the timestamp is clicked', async () => {
+    it('activates the player when the timestamp is clicked while it is idle', async () => {
         const { item } = noteSetup();
         (item.props!.onSeek as (id: unknown, ts: number) => void)(NOTE, TS);
         await flushMicrotasks();
-        // The unmounted player arrives as null; the frame may not exist offline,
-        // so only the timestamp and its source are asserted here.
-        expect(seekToSelection).toHaveBeenCalledWith(
-            null,
-            TS,
-            'note',
-            expect.anything(),
-            false,
-        );
+        // With the player untouched there is no adapter yet: the click flips
+        // the activation state instead of seeking a null player, and the
+        // player effect performs the seek once the adapter is ready.
+        expect(seekToSelection).not.toHaveBeenCalled();
+        expect(testHooksValues()[25]).toBe(true);
     });
 
     it('lights the row when its timestamp is clicked, without expanding it', () => {
@@ -2367,5 +2363,47 @@ describe('mobile pinned transcript toolbar', () => {
         tree = renderView(props);
         const [stillLit] = collectByClass(tree, FULLSCREEN_BTN);
         expect(stillLit.props!['aria-label']).toBe('Exit full screen');
+    });
+});
+
+describe('lazy player placeholder', () => {
+    beforeEach(resetTestState);
+
+    const PLACEHOLDER = 'youtnote-plugin__player-placeholder';
+    const ACTIVATE = 'youtnote-plugin__player-activate-btn';
+    const LOADING = 'youtnote-plugin__loading-container';
+    const DISABLED = 'youtnote-plugin__disabled';
+    const CONTAINER = 'youtnote-plugin__plugin-container';
+    const IFRAME = 'youtnote-plugin__iframe';
+
+    it('shows the placeholder and keeps the notes pane interactive while the player is idle', () => {
+        const { props } = makeProps({ notes: [makeNote({ timestampSec: 30 })] });
+        const tree = renderView(props);
+        expect(collectByClass(tree, PLACEHOLDER)).toHaveLength(1);
+        expect(collectByClass(tree, ACTIVATE)).toHaveLength(1);
+        expect(collectByClass(tree, LOADING)).toHaveLength(0);
+        expect(collectByClass(tree, DISABLED)).toHaveLength(0);
+        // No src is assigned before activation: iframe() is not even called.
+        expect(collectByClass(tree, IFRAME)).toHaveLength(1);
+        expect(collectByClass(tree, IFRAME)[0].props?.src).toBeUndefined();
+    });
+
+    it('hides the placeholder once the player is activated', () => {
+        const { props } = makeProps();
+        const tree = renderView(props);
+        (collectByClass(tree, ACTIVATE)[0].props!.onClick as () => void)();
+        const after = renderView(props);
+        expect(collectByClass(after, PLACEHOLDER)).toHaveLength(0);
+        // Activation is stored separately from the loading gate, which is
+        // covered end to end in YoutnoteViewPlayback.test.tsx.
+        expect(testHooksValues()[25]).toBe(true);
+        expect(collectByClass(after, DISABLED)).toHaveLength(0);
+    });
+
+    it('keeps the notes pane free of a disabled wrapper in every player state', () => {
+        const { props } = makeProps();
+        const tree = renderView(props);
+        const container = collectByClass(tree, CONTAINER)[0];
+        expect(container.props!.className as string).not.toContain(DISABLED);
     });
 });

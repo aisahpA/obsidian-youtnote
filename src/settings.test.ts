@@ -114,6 +114,17 @@ describe('mergePluginSettings', () => {
         expect(merged.uriSchemeEnabled).toBe(DEFAULT_SETTINGS.uriSchemeEnabled);
     });
 
+    it('inherits the on default for loadVideoOnOpen and only honors stored booleans', () => {
+        expect(DEFAULT_SETTINGS.loadVideoOnOpen).toBe(true);
+        expect(mergePluginSettings(undefined).loadVideoOnOpen).toBe(true);
+        expect(mergePluginSettings({}).loadVideoOnOpen).toBe(true);
+        expect(mergePluginSettings({ loadVideoOnOpen: true }).loadVideoOnOpen).toBe(true);
+        expect(mergePluginSettings({ loadVideoOnOpen: false }).loadVideoOnOpen).toBe(false);
+        for (const invalid of ['false', 0, null, {}]) {
+            expect(mergePluginSettings({ loadVideoOnOpen: invalid }).loadVideoOnOpen).toBe(true);
+        }
+    });
+
     it('does not keep a list layout: that preference is per device now', () => {
         // A vault that still carries noteLayout from a build before the move
         // must not resurrect it in settings, or it would sync again.
@@ -334,14 +345,15 @@ describe('autoplayOnVideoSelect setting', () => {
         }
     });
 
-    it('places the autoplay/remember toggles first in the Behavior group', () => {
+    it('places the load-on-open and autoplay/remember toggles first in the Behavior group', () => {
         stubFragment();
         try {
             const plugin = { settings: mergePluginSettings({}) };
             const tab = new YoutnoteSettingTab({} as never, plugin as never);
             const firstGroup = tab.getSettingDefinitions()[0];
             const keys = firstGroup.items.map(item => ('control' in item ? item.control.key : null));
-            expect(keys.slice(0, 3)).toEqual([
+            expect(keys.slice(0, 4)).toEqual([
+                'loadVideoOnOpen',
                 'autoplayOnNoteSelect',
                 'autoplayOnVideoSelect',
                 'rememberPlaybackPosition',

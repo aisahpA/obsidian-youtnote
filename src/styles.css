@@ -96,17 +96,6 @@ to avoid conflicts with other plugins */
     overflow-y: auto;
 }
 
-.youtnote-plugin__plugin-container.youtnote-plugin__disabled {
-    pointer-events: none;
-    opacity: 0.6;
-    cursor: wait;
-}
-
-.youtnote-plugin__plugin-container.youtnote-plugin__disabled .youtnote-plugin__loading-container {
-    pointer-events: auto;
-    cursor: var(--cursor);
-}
-
 .youtnote-plugin__plugin-container.youtnote-plugin__is-resizing {
     cursor: col-resize;
     user-select: none;
@@ -516,16 +505,60 @@ to avoid conflicts with other plugins */
     display: none;
 }
 
-.youtnote-plugin__ios-shell-prewarm {
-    position: fixed;
-    width: 1px;
-    height: 1px;
-    opacity: 0;
-    pointer-events: none;
-    left: -10000px;
-    top: -10000px;
-    border: 0;
+/* Loading feedback stays inside the player box: the notes pane beside or below
+   it must remain readable and clickable while the video buffer fills. */
+.youtnote-plugin__player-container--loading {
+    cursor: wait;
 }
+
+/* Before the first play request the player box only offers to start: opening
+   a file reads notes without creating the iframe or touching the network. */
+.youtnote-plugin__player-placeholder {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: var(--size-4-2);
+    padding: var(--size-4-4);
+    text-align: center;
+    color: var(--text-muted);
+}
+
+.youtnote-plugin__player-activate-btn {
+    -webkit-appearance: none;
+    appearance: none;
+    display: flex;
+    align-items: center;
+    gap: var(--size-4-2);
+    padding: var(--size-4-2) var(--size-4-4);
+    border: var(--border-width) solid var(--background-modifier-border);
+    border-radius: var(--button-radius);
+    background-color: var(--background-primary);
+    color: var(--text-normal);
+    cursor: var(--cursor-link);
+    font-size: var(--font-ui-medium);
+}
+
+.youtnote-plugin__player-activate-btn:hover {
+    background-color: var(--background-modifier-hover);
+}
+
+.youtnote-plugin__player-activate-btn svg {
+    width: var(--icon-m, 20px);
+    height: var(--icon-m, 20px);
+    flex: 0 0 auto;
+}
+
+.youtnote-plugin__player-placeholder-title {
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: var(--font-ui-small);
+}
+
 
 .youtnote-plugin__empty-state {
     color: var(--text-muted);

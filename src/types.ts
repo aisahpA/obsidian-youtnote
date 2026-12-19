@@ -91,6 +91,7 @@ export interface AISettings {
 
 export interface PluginSettings {
 	pinOnPhone: boolean;
+	loadVideoOnOpen: boolean;
 	autoplayOnNoteSelect: boolean;
 	autoplayOnVideoSelect: boolean;
 	newLineTrigger: 'shift+enter' | 'enter';

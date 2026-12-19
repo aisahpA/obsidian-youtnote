@@ -268,6 +268,10 @@ export const YoutubePluginView: React.FC<YoutubePluginViewProps> = ({
     const latestSelectionRequestRef = useRef<VideoSelectionRequest | null>(null);
     latestSelectionRequestRef.current = videoSelectionRequest;
     const autoplayEnabledRef = useRef(settings.autoplayOnVideoSelect);
+    // Completion of a lazy player activation happens asynchronously, possibly
+    // after the settings changed; read the latest values there.
+    const settingsRef = useRef(settings);
+    settingsRef.current = settings;
     const autoplayEpochRef = useRef(0);
     if (autoplayEnabledRef.current !== settings.autoplayOnVideoSelect) {
         autoplayEnabledRef.current = settings.autoplayOnVideoSelect;
@@ -514,6 +518,31 @@ export const YoutubePluginView: React.FC<YoutubePluginViewProps> = ({
      * just does not stay there on its own.
      */
     const [isMobileFullscreen, setIsMobileFullscreen] = useState<boolean>(() => loadMobileFullscreen(app));
+    /**
+     * By default the player starts idle so opening a file is a pure note-reading
+     * action: no iframe is given a src, no adapter is created, and nothing in
+     * the notes pane waits on the network. The `loadVideoOnOpen` setting opts
+     * into loading the video as soon as the file opens. Read once at mount: a
+     * later settings change takes effect the next time a file is opened, not
+     * in the view already on screen. Either way the first gesture that asks for
+     * video playback (the placeholder button, a timestamp, a caption) flips
+     * this on for the rest of this mounted view, and video-list clicks keep
+     * loading the new selection afterwards.
+     */
+    const [isPlayerActivated, setIsPlayerActivated] = useState(() => settings.loadVideoOnOpen);
+    const playerActivatedRef = useRef(isPlayerActivated);
+    playerActivatedRef.current = isPlayerActivated;
+    type PendingPlayerAction =
+        | { kind: 'play'; videoId: VideoId }
+        | {
+            kind: 'seek';
+            videoId: VideoId;
+            timestampSec: number;
+            selection: 'note' | 'caption';
+            /** Passed through to `seekToSelection`: a running video stays playing. */
+            keepPlaying: boolean;
+        };
+    const pendingPlayerActionRef = useRef<PendingPlayerAction | null>(null);
     const showFullscreenToggle = isMobile;
     // A remembered full screen means nothing without a video on screen: with
     // no button left there would be no way back to the chrome.
@@ -672,6 +701,40 @@ export const YoutubePluginView: React.FC<YoutubePluginViewProps> = ({
         const memory = playbackMemoryRef.current;
         memory.stopTracking();
 
+        const takePendingAction = (videoId: VideoId | null): PendingPlayerAction | null => {
+            const action = pendingPlayerActionRef.current;
+            if (!action || action.videoId !== videoId) return null;
+            pendingPlayerActionRef.current = null;
+            return action;
+        };
+
+        const applyPendingAction = async (adapter: YouTubeIframeAdapter, ytId: string) => {
+            // Read at completion time: a timestamp clicked while the player is
+            // still loading lands here after the load settles.
+            const action = takePendingAction(activeVideoId);
+            if (!action) return;
+            if (action.kind === 'play') {
+                await adapter.play();
+                return;
+            }
+            if (ytId) {
+                await seekToSelection(
+                    adapter,
+                    action.timestampSec,
+                    action.selection,
+                    settingsRef.current,
+                    action.keepPlaying,
+                );
+            }
+        };
+
+        const staleAction = pendingPlayerActionRef.current;
+        if (staleAction && staleAction.videoId !== activeVideoId) {
+            // The pending gesture named another video; it must not fire on
+            // whichever video happens to be active when the load completes.
+            pendingPlayerActionRef.current = null;
+        }
+
         const selectionRequest = latestSelectionRequestRef.current;
         const autoplayRequest = (
             selectionRequest !== null
@@ -704,22 +767,39 @@ export const YoutubePluginView: React.FC<YoutubePluginViewProps> = ({
             loadedPlayerRef.current = null;
         };
 
+        const cleanupActiveAdapter = () => {
+            if (!playerAdapterRef.current) return;
+            playerAdapterRef.current.destroy();
+            playerAdapterRef.current = null;
+            adapterIframeRef.current = null;
+        };
+
         const restoreAndTrack = async (adapter: YouTubeIframeAdapter, targetYtId: string) => {
             if (!isLatestRequest()) return;
             loadedPlayerRef.current = { adapter, ytId: targetYtId };
             const session = memory.version;
-            let saved = memory.isEnabled() ? memory.get(targetYtId) : undefined;
-            if (saved !== undefined && saved > 0) {
-                const duration = await adapter.getDuration();
-                if (!isLatestRequest()) return;
-                if (duration > 0) saved = Math.min(saved, duration);
-                if (saved > 0) {
-                    await adapter.seekAndPause(saved, () =>
-                        isLatestRequest() && memory.isEnabled() && memory.version === session);
+            const pending = pendingPlayerActionRef.current;
+            const hasPendingSeek = pending?.kind === 'seek' && pending.videoId === activeVideoId;
+            // A click on a timestamp already names the moment to land on; the
+            // remembered position must not move the player once before it.
+            if (!hasPendingSeek) {
+                let saved = memory.isEnabled() ? memory.get(targetYtId) : undefined;
+                if (saved !== undefined && saved > 0) {
+                    const duration = await adapter.getDuration();
+                    if (!isLatestRequest()) return;
+                    if (duration > 0) saved = Math.min(saved, duration);
+                    if (saved > 0) {
+                        await adapter.seekAndPause(saved, () =>
+                            isLatestRequest() && memory.isEnabled() && memory.version === session);
+                    }
                 }
             }
             if (!isLatestRequest()) return;
             memory.startTracking(adapter, targetYtId);
+            if (pendingPlayerActionRef.current?.videoId === activeVideoId) {
+                await applyPendingAction(adapter, targetYtId);
+                return;
+            }
             const shouldAutoplay = autoplayRequest !== null
                 && latestSelectionRequestRef.current === autoplayRequest.request
                 && autoplayEnabledRef.current
@@ -734,7 +814,13 @@ export const YoutubePluginView: React.FC<YoutubePluginViewProps> = ({
         const currentIframe = iframeRef.current;
         const currentActiveVideo = videosRef.current.find(v => v.id === activeVideoId);
 
-        if (!currentActiveVideo || !currentIframe) {
+        if (!isPlayerActivated || !currentActiveVideo || !currentIframe) {
+            if (!isPlayerActivated) {
+                // No player is built while the view is only showing notes:
+                // the iframe keeps no src and no adapter subscribes to it.
+                cleanupActiveAdapter();
+                setHasPlaybackProgress(false);
+            }
             setIsPlayerReady(true);
             if (!currentActiveVideo && playerAdapterRef.current) {
                 // Keep adapter alive – reuse via cueVideoById for the next
@@ -752,6 +838,7 @@ export const YoutubePluginView: React.FC<YoutubePluginViewProps> = ({
 
         const ytId = extractYouTubeId(currentActiveVideo.url);
         if (!ytId) {
+            pendingPlayerActionRef.current = null;
             setIsPlayerReady(true);
             return cleanupPlayerEffect;
         }
@@ -783,6 +870,7 @@ export const YoutubePluginView: React.FC<YoutubePluginViewProps> = ({
         const showPlayerError = (title: string, message: string) => {
             if (playerErrorShown || !isLatestRequest()) return;
             playerErrorShown = true;
+            pendingPlayerActionRef.current = null;
             clearPlayerTimeout();
             new AlertModal(app, title, message).open();
             setIsPlayerReady(true);
@@ -793,6 +881,7 @@ export const YoutubePluginView: React.FC<YoutubePluginViewProps> = ({
         let authErrorSeen = false;
         const handleAuthError = () => {
             authErrorSeen = true;
+            pendingPlayerActionRef.current = null;
             clearPlayerTimeout();
             setIsPlayerReady(true);
         };
@@ -895,7 +984,7 @@ export const YoutubePluginView: React.FC<YoutubePluginViewProps> = ({
         }
 
         return cleanupPlayerEffect;
-    }, [activeVideoId, activeVideoUrl]);
+    }, [activeVideoId, activeVideoUrl, isPlayerActivated]);
 
     useEffect(() => {
         const memory = playbackMemoryRef.current;
@@ -990,8 +1079,32 @@ export const YoutubePluginView: React.FC<YoutubePluginViewProps> = ({
         selection: 'note' | 'caption',
         keepPlaying = false,
     ) => {
-        await seekToSelection(playerAdapterRef.current, timestampSec, selection, settings, keepPlaying);
-    }, [settings.autoplayOnNoteSelect]);
+        const adapter = playerAdapterRef.current;
+        if (!playerActivatedRef.current || !adapter || !adapter.isReady()) {
+            if (!activeVideoId) return;
+            // Reading a timestamp is the request to play: the player is built
+            // on demand, and a gesture that lands while it is still loading is
+            // kept until the load confirms instead of being dropped.
+            pendingPlayerActionRef.current = {
+                kind: 'seek',
+                videoId: activeVideoId,
+                timestampSec,
+                selection,
+                keepPlaying,
+            };
+            if (!playerActivatedRef.current) {
+                setIsPlayerActivated(true);
+            }
+            return;
+        }
+        await seekToSelection(adapter, timestampSec, selection, settingsRef.current, keepPlaying);
+    }, [activeVideoId]);
+
+    const handleActivatePlayer = useCallback(() => {
+        if (playerActivatedRef.current || !activeVideoId) return;
+        pendingPlayerActionRef.current = { kind: 'play', videoId: activeVideoId };
+        setIsPlayerActivated(true);
+    }, [activeVideoId]);
 
     const handleVideoSelect = useCallback((id: VideoId) => {
         if (id === activeVideoId) return;
@@ -1148,11 +1261,13 @@ export const YoutubePluginView: React.FC<YoutubePluginViewProps> = ({
         // editor is where the list actually goes to the new note.
         if (isPinnedLayout) revealAfterEditRef.current = newNoteId;
 
-        if (playerAdapter?.isShellMode()) {
-            // The iOS shell cannot report the playhead, so this note would start
-            // at 0s. Rather than making the reader double-click the timestamp to
-            // fix it afterwards, stop at the timestamp input right away; Enter
-            // skips it, saving confirms it, and the body editor follows.
+        if (!playerAdapter || !playerAdapter.isReady() || playerAdapter.isShellMode()) {
+            // No playhead is available yet: either the player has not been
+            // activated (opening a file is a note-reading action and touches
+            // no network), or the iOS shell cannot report its position. Stop
+            // at the timestamp input right away instead of silently recording
+            // 0s; Enter skips it, saving confirms it, and the body editor
+            // follows.
             setEditingNoteId(null);
             setEditNoteBody('');
             setTimestampError(null);
@@ -1371,8 +1486,12 @@ export const YoutubePluginView: React.FC<YoutubePluginViewProps> = ({
         // The edited note stays the row after reordering, open and lit together
         setCurrentNoteId(noteId);
 
-        // Seek to the new timestamp in the player
-        await seekToTimestamp(result.seconds, 'note');
+        // Seek to the new timestamp in the player. When the player is still
+        // idle (notes only) confirming a timestamp must not pull it in: the
+        // note flow stays offline until the reader explicitly asks for video.
+        if (playerActivatedRef.current) {
+            await seekToTimestamp(result.seconds, 'note');
+        }
         continueToBodyAfterTimestamp(noteId);
     };
 
@@ -2292,11 +2411,17 @@ export const YoutubePluginView: React.FC<YoutubePluginViewProps> = ({
             // the pinned strip plus the keyboard left a sliver of list.
             'youtnote-plugin__player-card--search-folded': isMobile && isPinnedLayout && isMobileSearchActive,
         })}>
-            <div className="youtnote-plugin__player-container">
+            <div className={classNames('youtnote-plugin__player-container', {
+                // Only the player box reflects the load; the notes pane stays
+                // fully interactive while the video buffer fills.
+                'youtnote-plugin__player-container--loading': isPlayerActivated && !isPlayerReady && !hasPlaybackProgress,
+            })}>
             <iframe
                 ref={iframeRef}
                 className={classNames('youtnote-plugin__iframe', {
-                    'youtnote-plugin__iframe-hidden': !activeVideo,
+                    // Nothing is loaded while the view is just showing notes:
+                    // the iframe keeps no src and stays out of sight.
+                    'youtnote-plugin__iframe-hidden': !activeVideo || !isPlayerActivated,
                 })}
                 allow="autoplay; encrypted-media; fullscreen"
                 referrerPolicy="strict-origin-when-cross-origin"
@@ -2306,7 +2431,30 @@ export const YoutubePluginView: React.FC<YoutubePluginViewProps> = ({
                     {videos.length === 0 ? "Add a video to get started" : "Select a video"}
                 </div>
             )}
-            {activeVideo && !isPlayerReady && !hasPlaybackProgress && (
+            {activeVideo && !isPlayerActivated && (
+                <div className="youtnote-plugin__player-placeholder">
+                    <button
+                        type="button"
+                        className="youtnote-plugin__player-activate-btn"
+                        onClick={handleActivatePlayer}
+                        aria-label="Play video"
+                    >
+                        <span
+                            ref={(el) => {
+                                if (el) {
+                                    el.empty();
+                                    setIcon(el, 'play');
+                                }
+                            }}
+                        />
+                        <span className="youtnote-plugin__player-activate-label">Play video</span>
+                    </button>
+                    {activeVideo.title && (
+                        <div className="youtnote-plugin__player-placeholder-title">{activeVideo.title}</div>
+                    )}
+                </div>
+            )}
+            {activeVideo && isPlayerActivated && !isPlayerReady && !hasPlaybackProgress && (
                 <div className="youtnote-plugin__loading-container">
                     <div className="youtnote-plugin__dot-pulse"></div>
                     <div className="youtnote-plugin__loading-text">Loading video player...</div>
@@ -2346,7 +2494,6 @@ export const YoutubePluginView: React.FC<YoutubePluginViewProps> = ({
                 className={classNames('youtnote-plugin__plugin-container', {
                     'youtnote-plugin__iframe-sticky': isPinnedLayout,
                     'youtnote-plugin__is-resizing': isResizing,
-                    'youtnote-plugin__disabled': !isPlayerReady && !hasPlaybackProgress,
                     // While a note is being edited the player shrinks to a strip
                     // instead of being replaced by a second (reloading) copy.
                     'youtnote-plugin__focus-editing': isFocusEditing,
