@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { App } from 'obsidian';
-import { AlertModal, ConfirmModal, LegacyFormatConversionModal, promptLegacyConversionDecision } from './MessageBoxes';
+import { AIGenerationModal, AlertModal, ConfirmModal, LegacyFormatConversionModal, promptLegacyConversionDecision } from './MessageBoxes';
 import type { LegacyConversionDecision } from './MessageBoxes';
+import type { AIGenerationDialogOptions } from '../types';
 import { GITHUB_DOCS_BRANCH, V2_FILE_FORMAT_MIGRATION_URL } from '../constants';
 import { getLegacyBackupPath } from '../conversionBackup';
 
@@ -13,6 +14,8 @@ const { fakeEl } = vi.hoisted(() => {
         children: FakeEl[];
         listeners: Record<string, () => void>;
         focused: boolean;
+        value: string;
+        validity: { valid: boolean };
         empty(): void;
         addClass(cls: string): void;
         createDiv(options?: { cls?: string; text?: string }): FakeEl;
@@ -39,6 +42,8 @@ const { fakeEl } = vi.hoisted(() => {
             attr: {},
             listeners: {},
             focused: false,
+            value: '',
+            validity: { valid: true },
             empty() {
                 el.children = [];
             },
@@ -393,5 +398,59 @@ describe('LegacyFormatConversionModal', () => {
         } finally {
             openSpy.mockRestore();
         }
+    });
+});
+
+describe('AIGenerationModal', () => {
+    const findField = (modal: AIGenerationModal) =>
+        unsafeCast<ReturnType<typeof fakeEl>>(modal.contentEl).findByCls('youtnote-plugin__ai-generation-textarea');
+
+    const clickButton = (modal: AIGenerationModal, variant: 'primary' | 'secondary') =>
+        unsafeCast<ReturnType<typeof fakeEl>>(modal.contentEl)
+            .findByCls(`youtnote-plugin__modal-button--${variant}`)!
+            .click();
+
+    const openModal = (
+        initialInstructions: string,
+        onRememberInstructions: (value: string) => void,
+        onGenerate: (options: AIGenerationDialogOptions) => void = () => {},
+    ) => {
+        const modal = new AIGenerationModal(app, false, false, onGenerate, initialInstructions, onRememberInstructions);
+        modal.open();
+        return modal;
+    };
+
+    it('prefills the instructions field with the remembered value', () => {
+        const modal = openModal('用中文写笔记', vi.fn());
+        expect(findField(modal)!.value).toBe('用中文写笔记');
+        modal.close();
+    });
+
+    it('remembers the trimmed instructions when Generate is clicked', () => {
+        const remember = vi.fn();
+        const generate = vi.fn();
+        const modal = openModal('用中文写笔记', remember, generate);
+        findField(modal)!.value = '  这次用英文  ';
+        clickButton(modal, 'primary');
+        expect(remember).toHaveBeenCalledWith('这次用英文');
+        expect(generate).toHaveBeenCalledWith(expect.objectContaining({ customInstructions: '这次用英文' }));
+    });
+
+    it('remembers an empty string when the field is cleared and Generate is clicked', () => {
+        const remember = vi.fn();
+        const modal = openModal('用中文写笔记', remember);
+        findField(modal)!.value = '   ';
+        clickButton(modal, 'primary');
+        expect(remember).toHaveBeenCalledWith('');
+    });
+
+    it('leaves the remembered value alone when Cancel is clicked', () => {
+        const remember = vi.fn();
+        const generate = vi.fn();
+        const modal = openModal('用中文写笔记', remember, generate);
+        findField(modal)!.value = '写了一半';
+        clickButton(modal, 'secondary');
+        expect(remember).not.toHaveBeenCalled();
+        expect(generate).not.toHaveBeenCalled();
     });
 });

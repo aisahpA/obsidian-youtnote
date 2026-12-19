@@ -34,10 +34,13 @@ export const NOTE_STYLES: readonly NoteStyle[] = ['card', 'list'];
 
 export interface UiPreferences {
 	style: NoteStyle;
+	/** The last Custom instructions submitted in the AI generation dialog, per device. */
+	lastCustomInstructions: string;
 }
 
 export const DEFAULT_UI_PREFERENCES: UiPreferences = {
 	style: 'card',
+	lastCustomInstructions: '',
 };
 
 type LocalStorageApp = Pick<App, 'loadLocalStorage' | 'saveLocalStorage'>;
@@ -53,11 +56,18 @@ function mergeStyle(raw: unknown): NoteStyle {
 	return DEFAULT_UI_PREFERENCES.style;
 }
 
-/** Only `style` is a preference; anything else a stored entry carries is dropped. */
+/**
+ * Only `style` and `lastCustomInstructions` are preferences; anything else a
+ * stored entry carries is dropped. A remembered instruction must be a string —
+ * an older or broken entry never reaches the dialog as a non-text value.
+ */
 export function mergeUiPreferences(raw: unknown): UiPreferences {
 	const source = raw && typeof raw === 'object' ? raw as Record<string, unknown> : {};
 	return {
 		style: mergeStyle(source.style),
+		lastCustomInstructions: typeof source.lastCustomInstructions === 'string'
+			? source.lastCustomInstructions
+			: DEFAULT_UI_PREFERENCES.lastCustomInstructions,
 	};
 }
 

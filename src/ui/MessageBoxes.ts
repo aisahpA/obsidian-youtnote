@@ -278,6 +278,8 @@ export class AIGenerationModal extends BaseModal {
     private hasExistingNotes: boolean;
     private hasExistingGeneralNote: boolean;
     private onGenerate: (options: AIGenerationDialogOptions) => void | Promise<void>;
+    private initialInstructions: string;
+    private onRememberInstructions?: ((value: string) => void) | undefined;
     private instructionsEl!: HTMLTextAreaElement;
     private maxNotesEl!: HTMLInputElement;
     private generalNoteInput!: HTMLInputElement;
@@ -292,12 +294,16 @@ export class AIGenerationModal extends BaseModal {
         app: App,
         hasExistingNotes: boolean,
         hasExistingGeneralNote: boolean,
-        onGenerate: (options: AIGenerationDialogOptions) => void | Promise<void>
+        onGenerate: (options: AIGenerationDialogOptions) => void | Promise<void>,
+        initialInstructions: string = '',
+        onRememberInstructions?: (value: string) => void,
     ) {
         super(app, 'Generate notes with AI', 'All fields below are optional.');
         this.hasExistingNotes = hasExistingNotes;
         this.hasExistingGeneralNote = hasExistingGeneralNote;
         this.onGenerate = onGenerate;
+        this.initialInstructions = initialInstructions;
+        this.onRememberInstructions = onRememberInstructions;
     }
 
     protected renderContent(contentEl: HTMLElement): void {
@@ -309,6 +315,7 @@ export class AIGenerationModal extends BaseModal {
             cls: 'youtnote-plugin__ai-generation-textarea',
             attr: { placeholder: 'E.g. Focus on the key takeaways and practical steps' },
         });
+        this.instructionsEl.value = this.initialInstructions;
 
         const maxNotesField = containerEl.createEl('label', { cls: 'youtnote-plugin__ai-generation-field' });
         maxNotesField.createSpan({ cls: 'youtnote-plugin__ai-generation-label', text: 'Maximum notes' });
@@ -434,7 +441,11 @@ export class AIGenerationModal extends BaseModal {
             buttonsEl,
             'Generate',
             'youtnote-plugin__modal-button youtnote-plugin__modal-button--primary',
-            () => this.onGenerate(this.buildOptions()),
+            () => {
+                const options = this.buildOptions();
+                this.onRememberInstructions?.(options.customInstructions);
+                void this.onGenerate(options);
+            },
             true
         );
 

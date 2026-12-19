@@ -1566,7 +1566,9 @@ export const YoutubePluginView: React.FC<YoutubePluginViewProps> = ({
             (dialogOptions) => {
                 if (!guard() || readOnly) return;
                 onGenerateAINotes(targetVideoId, dialogOptions);
-            }
+            },
+            uiPreferences.lastCustomInstructions,
+            (value) => onChangeUiPreferences({ ...uiPreferences, lastCustomInstructions: value })
         ).open();
     };
 

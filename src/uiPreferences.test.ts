@@ -23,16 +23,21 @@ function makeStorageApp() {
 }
 
 describe('mergeUiPreferences', () => {
-	it('starts a device that never chose on the cards', () => {
+	it('starts a device that never chose on the cards, with no remembered instruction', () => {
 		expect(DEFAULT_UI_PREFERENCES.style).toBe('card');
+		expect(DEFAULT_UI_PREFERENCES.lastCustomInstructions).toBe('');
 		expect(mergeUiPreferences(undefined)).toEqual(DEFAULT_UI_PREFERENCES);
 		expect(mergeUiPreferences('nonsense')).toEqual(DEFAULT_UI_PREFERENCES);
 		expect(mergeUiPreferences({})).toEqual(DEFAULT_UI_PREFERENCES);
 	});
 
-	it('drops anything an entry carries besides the layout', () => {
-		expect(mergeUiPreferences({ density: 'full', style: 'card' })).toEqual({ style: 'card' });
+	it('drops unknown entries but keeps a remembered instruction', () => {
+		expect(mergeUiPreferences({ density: 'full', style: 'card' })).toEqual(DEFAULT_UI_PREFERENCES);
 		expect(mergeUiPreferences({ density: 'one-line' })).toEqual(DEFAULT_UI_PREFERENCES);
+		expect(mergeUiPreferences({ style: 'card', lastCustomInstructions: '用中文写笔记' })).toEqual({
+			style: 'card',
+			lastCustomInstructions: '用中文写笔记',
+		});
 	});
 
 	it('accepts each of the two list layouts', () => {
@@ -44,6 +49,12 @@ describe('mergeUiPreferences', () => {
 		expect(mergeUiPreferences({ style: 'timeline' }).style).toBe('card');
 		expect(mergeUiPreferences({ style: 'compact' }).style).toBe('card');
 		expect(mergeUiPreferences({ style: 'grid' }).style).toBe('card');
+	});
+
+	it('falls back to empty instructions for a non-string value', () => {
+		for (const value of [1, null, {}, []]) {
+			expect(mergeUiPreferences({ style: 'card', lastCustomInstructions: value }).lastCustomInstructions).toBe('');
+		}
 	});
 });
 
@@ -68,9 +79,9 @@ describe('ui preference storage', () => {
 		({ app, memory } = makeStorageApp());
 	});
 
-	it('round-trips through the app local storage', () => {
-		saveUiPreferences(app, { style: 'list' });
-		expect(loadUiPreferences(app)).toEqual({ style: 'list' });
+	it('round-trips the layout and the remembered instruction through local storage', () => {
+		saveUiPreferences(app, { style: 'list', lastCustomInstructions: '用中文写笔记' });
+		expect(loadUiPreferences(app)).toEqual({ style: 'list', lastCustomInstructions: '用中文写笔记' });
 	});
 
 	it('falls back to the defaults for a corrupt entry', () => {
@@ -84,7 +95,7 @@ describe('ui preference storage', () => {
 			saveLocalStorage: () => { throw new Error('storage disabled'); },
 		};
 		expect(loadUiPreferences(unavailable)).toEqual(DEFAULT_UI_PREFERENCES);
-		expect(() => saveUiPreferences(unavailable, { style: 'list' })).not.toThrow();
+		expect(() => saveUiPreferences(unavailable, { style: 'list', lastCustomInstructions: '' })).not.toThrow();
 	});
 });
 describe('mobile full screen storage', () => {
