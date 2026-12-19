@@ -451,9 +451,13 @@ to avoid conflicts with other plugins */
     padding-top: 0;
 }
 
-/* The player itself no longer pins; the card does. */
+/* The player itself no longer pins; the card does. Keep it positioned so the
+   absolute placeholder/loading overlays stay inside the 16:9 box instead of
+   covering the whole card and swallowing the tool-row buttons sitting under
+   the video on a pinned phone. Relative does not stick and changes no layout
+   size; `static` here made .player-card the containing block. */
 .is-mobile .youtnote-plugin__plugin-container.youtnote-plugin__iframe-sticky .youtnote-plugin__player-container {
-    position: static;
+    position: relative;
     border-bottom: none;
 }
 
