@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useLayoutEffect, useRef } from 'react';
 import { Platform } from 'obsidian';
 import { Prec } from '@codemirror/state';
 import { EditorView, keymap, lineNumbers } from '@codemirror/view';
@@ -147,7 +147,11 @@ export const ObsidianEditor: React.FC<ObsidianEditorProps> = ({ app, view, value
         newLineTriggerRef.current = newLineTrigger;
     }, [onSave, onChange, newLineTrigger]);
 
-    useEffect(() => {
+    // Layout effect, not a passive one: the editor is created and its text
+    // filled in before the browser paints. As a passive effect the container
+    // painted empty for a frame on entry, which read as a flash of missing
+    // text between the rendered note and the editor.
+    useLayoutEffect(() => {
         if (!containerRef.current) return;
         const container = containerRef.current;
         const plugin = view.plugin;

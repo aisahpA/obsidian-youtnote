@@ -1334,20 +1334,17 @@ describe('note card hot zones', () => {
         // the activation state instead of seeking a null player, and the
         // player effect performs the seek once the adapter is ready.
         expect(seekToSelection).not.toHaveBeenCalled();
-        expect(testHooksValues()[25]).toBe(true);
+        expect(testHooksValues()[24]).toBe(true);
     });
 
-    it('lights the row when its timestamp is clicked, without expanding it', () => {
-        // Seeking names a moment, not a fold: the row becomes the one the list
-        // is on, and its body stays folded. A second click is the same gesture
-        // again, so it still cannot close anything.
+    it('keeps the row folded when its timestamp is clicked', () => {
+        // Seeking names a moment, not a fold: repeated clicks never open or
+        // close the body, which belongs to the card header or the row itself.
         const { props } = noteSetup();
         (firstNoteItem(renderView(props))!.props!.onSeek as (id: unknown, ts: number) => void)(NOTE, TS);
         expect(firstNoteItem(renderView(props))!.props!.isExpanded).toBe(false);
-        expect(firstNoteItem(renderView(props))!.props!.isActive).toBe(true);
         (firstNoteItem(renderView(props))!.props!.onSeek as (id: unknown, ts: number) => void)(NOTE, TS);
         expect(firstNoteItem(renderView(props))!.props!.isExpanded).toBe(false);
-        expect(firstNoteItem(renderView(props))!.props!.isActive).toBe(true);
     });
 
     it('opens a note without moving the video while it plays', async () => {
@@ -1380,14 +1377,6 @@ describe('note card hot zones', () => {
         await flushMicrotasks();
         expect(firstNoteItem(renderView(props))!.props!.isExpanded).toBe(false);
         expect(seekToSelection).not.toHaveBeenCalled();
-    });
-
-    it('lights the row on selection, without seeking or opening it', () => {
-        const { props } = noteSetup();
-        (firstNoteItem(renderView(props))!.props!.onSelect as (id: unknown, ts: number) => void)(NOTE, TS);
-        expect(seekToSelection).not.toHaveBeenCalled();
-        expect(firstNoteItem(renderView(props))!.props!.isExpanded).toBe(false);
-        expect(firstNoteItem(renderView(props))!.props!.isActive).toBe(true);
     });
 
     it('ignores a seek on a general note that has no timestamp', () => {
@@ -1443,7 +1432,7 @@ describe('note card hot zones', () => {
     });
 });
 
-describe('one open row (currentNoteId)', () => {
+describe('note expansion', () => {
     beforeEach(resetTestState);
 
     function noteItems(node: unknown, found: VNodeLike[] = []): VNodeLike[] {
@@ -1474,69 +1463,39 @@ describe('one open row (currentNoteId)', () => {
         const openIds = () => noteItems(renderView(props))
             .filter(i => i.props!.isExpanded === true)
             .map(i => (i.props!.note as Note).id);
-        const litIds = () => noteItems(renderView(props))
-            .filter(i => i.props!.isActive === true)
-            .map(i => (i.props!.note as Note).id);
         const click = (id: Note['id']) => {
             const e = { stopPropagation: vi.fn() };
             (itemOf(id).props!.onToggleExpand as (e: unknown, id: Note['id']) => void)(e, id);
         };
-        return { props, itemOf, openIds, litIds, click };
+        return { props, itemOf, openIds, click };
     }
 
-    it('never lights a row that is not open', () => {
-        const { openIds, litIds, click } = setup();
+    it('a click opens a folded row', () => {
+        const { openIds, click } = setup();
         click(A);
         expect(openIds()).toEqual([A]);
-        expect(litIds()).toEqual([A]);
     });
 
-    it('lets go of the light when the lit row is clicked again', () => {
-        const { openIds, litIds, click } = setup();
+    it('a second click folds the open row', () => {
+        const { openIds, click } = setup();
         click(A);
-        expect(litIds()).toEqual([A]);
-        // A second click folds the row and releases the light: the only way to
-        // light another row is to click that row, so the same row is the way
-        // to light none.
         click(A);
         expect(openIds()).toEqual([]);
-        expect(litIds()).toEqual([]);
     });
 
-    it('folds an open row and keeps it lit when the light moves elsewhere first', () => {
-        const { openIds, litIds, click } = setup();
-        click(A);
-        click(B);
-        click(A);
-        expect(openIds()).toEqual([B]);
-        expect(litIds()).toEqual([A]);
-    });
-
-    it('keeps the rows that were already open, and moves the light', () => {
-        const { openIds, litIds, click } = setup();
+    it('rows open and fold independently', () => {
+        const { openIds, click } = setup();
         click(A);
         click(B);
         expect(openIds()).toEqual([A, B]);
-        expect(litIds()).toEqual([B]);
-    });
-
-    it('keeps the last touched row open when the editor is left without saving', () => {
-        // Cancel used to leave a highlight on a row the view had already left;
-        // folding and touching are the only writers now, so its state survives.
-        const { openIds, litIds, click } = setup();
-        click(B);
+        click(A);
         expect(openIds()).toEqual([B]);
-        expect(litIds()).toEqual([B]);
     });
 
-    it('clicking a timestamp lights the row without opening it', () => {
-        const { props, litIds, itemOf } = setup();
+    it('clicking a timestamp seeks without opening the row', () => {
+        const { itemOf, openIds } = setup();
         (itemOf(A).props!.onSeek as (id: Note['id'], ts: number) => void)(A, 10);
-        const open = noteItems(renderView(props))
-            .filter(i => i.props!.isExpanded === true)
-            .map(i => (i.props!.note as Note).id);
-        expect(open).toEqual([]);
-        expect(litIds()).toEqual([A]);
+        expect(openIds()).toEqual([]);
     });
 });
 
@@ -1584,16 +1543,13 @@ describe('expand all / collapse all', () => {
         const openIds = () => itemsOf(renderView(props))
             .filter(i => i.props!.isExpanded === true)
             .map(i => (i.props!.note as Note).id);
-        const litIds = () => itemsOf(renderView(props))
-            .filter(i => i.props!.isActive === true)
-            .map(i => (i.props!.note as Note).id);
         const clickBulk = () => (bulkButton(renderView(props)).props!.onClick as () => void)();
         const clickRow = (id: Note['id']) => {
             const item = itemsOf(renderView(props)).find(i => (i.props!.note as Note).id === id)!;
             const e = { stopPropagation: vi.fn() };
             (item.props!.onToggleExpand as (e: unknown, id: Note['id']) => void)(e, id);
         };
-        return { props, openIds, litIds, clickBulk, clickRow };
+        return { props, openIds, clickBulk, clickRow };
     }
 
     it('opens every row on screen in one click', () => {
@@ -1626,11 +1582,6 @@ describe('expand all / collapse all', () => {
         expect(bulkButton(renderView(props)).props!['aria-label']).toBe('Collapse all notes');
     });
 
-    it('moves no light: the bulk switch is about bodies, not rows', () => {
-        const { litIds, clickBulk } = setup();
-        clickBulk();
-        expect(litIds()).toEqual([]);
-    });
 });
 
 describe('revealing a just-added note after editing (pinned player)', () => {
@@ -1745,13 +1696,13 @@ describe('revealing a just-added note after editing (pinned player)', () => {
         hooks.values.length = 0;
         hooks.values.push(
             '', false, null, null, false, '', false, false, null, null,
-            null, false, null, {}, null, null, null, null, null, null,
+            null, false, {}, null, null, null, null, null, null, null,
             null, null, null, null, null, null, null, null, false, null,
-            null, { painted: true },
+            { painted: true },
         );
-        // `expandedNoteIds` (slot 13) is read on every render, so it cannot be
-        // null; slot 12 is the lit row (`currentNoteId`).
-        hooks.values[13] = new Set();
+        // `expandedNoteIds` (slot 12) is read on every render, so it cannot be
+        // null.
+        hooks.values[12] = new Set();
     });
 
     afterEach(() => {
@@ -1772,7 +1723,7 @@ describe('revealing a just-added note after editing (pinned player)', () => {
         });
         onClick();
         const container = attachContainer(renderView(props));
-        expect(testHooksValues()[14]).toEqual(expect.any(String));
+        expect(testHooksValues()[13]).toEqual(expect.any(String));
 
         (findNoteItems(renderView(props))[0].props!.onCancelEdit as () => void)();
         flushFrames();
@@ -2396,7 +2347,7 @@ describe('lazy player placeholder', () => {
         expect(collectByClass(after, PLACEHOLDER)).toHaveLength(0);
         // Activation is stored separately from the loading gate, which is
         // covered end to end in YoutnoteViewPlayback.test.tsx.
-        expect(testHooksValues()[25]).toBe(true);
+        expect(testHooksValues()[24]).toBe(true);
         expect(collectByClass(after, DISABLED)).toHaveLength(0);
     });
 

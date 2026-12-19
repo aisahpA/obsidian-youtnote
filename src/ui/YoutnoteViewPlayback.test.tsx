@@ -1380,7 +1380,7 @@ describe('lazy player activation', () => {
         expect(created[0].timestampSec).toBe(0);
         mounted.rerender({ notes: created });
         // The new note opens at the timestamp step, not the body editor.
-        expect(hooks().values[18]).toBe(created[0].id);
+        expect(hooks().values[17]).toBe(created[0].id);
         mounted.unmount();
     });
 

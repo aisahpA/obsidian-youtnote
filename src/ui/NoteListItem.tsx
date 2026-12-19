@@ -1,4 +1,4 @@
-import React, { useRef, useEffect } from 'react';
+import React, { useRef, useEffect, useLayoutEffect, useCallback } from 'react';
 import classNames from 'classnames';
 import { MarkdownRenderer, Component, setIcon, Menu, Platform } from 'obsidian';
 import { ObsidianEditor } from './ObsidianEditor';
@@ -7,12 +7,29 @@ import { ConfirmModal } from './MessageBoxes';
 import { showYoutnoteNotice } from '../notices';
 import { NoteListItemProps } from '../types';
 
+/**
+ * Whether the reader is holding a live text selection. Both gestures that
+ * would otherwise belong to the note — the row's fold on click, the note menu
+ * on right click — step aside when words are selected: the click ended a drag
+ * that picked text, and the right click wants the browser's Copy, not Edit.
+ * `getSelection` is optional because the unit tests stub `window` without it.
+ */
+const hasLiveSelection = (): boolean => {
+    const selection = window.getSelection?.();
+    return !!selection && !selection.isCollapsed && selection.toString().trim().length > 0;
+};
+
 // Component for markdown rendering
 const MarkdownNoteBody: React.FC<{ app: import('obsidian').App; body: string; sourcePath: string; readOnly: boolean }> = React.memo(({ app, body, sourcePath, readOnly }) => {
     const containerRef = useRef<HTMLDivElement>(null);
     const componentRef = useRef<Component | null>(null);
 
-    useEffect(() => {
+    // Layout effect, not passive: on the way out of the editor the reading
+    // body replaces the editor in the same commit. A passive effect left an
+    // empty container painted for a frame before the markdown arrived — the
+    // flash of missing text on exit. Starting the render before paint keeps
+    // the reading text in place.
+    useLayoutEffect(() => {
         if (!containerRef.current) return;
 
         // Create a new component for lifecycle management
@@ -39,15 +56,12 @@ const MarkdownNoteBody: React.FC<{ app: import('obsidian').App; body: string; so
     }, [app, body, sourcePath, readOnly]);
 
     return (
-        <div 
-            ref={containerRef} 
-            className="youtnote-plugin__markdown-note-body" 
-            // No double-click handler here: a link opens on the first click,
-            // and the row itself never edits on a double click.
+        <div
+            ref={containerRef}
+            className="youtnote-plugin__markdown-note-body"
+            // A link opens on the first click; the row's gestures belong to
+            // the card (list) or the header (card), never to the text itself.
             onClick={(e) => {
-                // Links inside the note win over folding it: they are the one
-                // place where a click on the text has a meaning of its own.
-                // Folding itself is handled by the card around this element.
                 const target = e.target as HTMLElement;
                 const anchor = target.closest('a');
                 if (anchor && containerRef.current?.contains(anchor)) {
@@ -67,32 +81,18 @@ const MarkdownNoteBody: React.FC<{ app: import('obsidian').App; body: string; so
     );
 });
 
-
 MarkdownNoteBody.displayName = 'MarkdownNoteBody';
 
 /**
- * The note's content column. It owns the "read" gesture and nothing else.
+ * The note's text area: the words, and the panel they sit on.
  *
- * The click reach stops at the zone rather than the card: the timestamp block
- * beside it is a separate hot zone, and a click meant for the play control
- * must never fold the row. The zone itself is stretched over the whole row, so
- * a row without text is still a row you can click.
- */
-/**
- * The note's whole text area: the words, and the panel they sit on.
- *
- * A tap here folds and unfolds the note like a tap anywhere else on the card —
- * in a list the row is the target, and its text is most of the row. The tap is
- * handed up as a normal event, so it is the card's one click handler that
- * decides. What this zone does own is the gestures that belong to reading and
- * typing: a click on a link opens the link, and a double click (the first
- * click of which has already folded or unfolded) opens the editor instead of
- * selecting the word.
+ * The layout decides what a single click on the body means — in a list it
+ * folds the row, in a card it does nothing — so the zone itself only owns the
+ * gestures that read as text: a link opens the link, a double click edits.
  */
 const NoteBodyZone: React.FC<{
     children: React.ReactNode;
     className?: string;
-    /** Double click opens the note for editing; absent where it must not. */
     onDoubleClick?: ((e: React.MouseEvent<HTMLDivElement>) => void) | undefined;
 }> = ({ children, className, onDoubleClick }) => (
     <div
@@ -111,7 +111,6 @@ export const NoteListItem: React.FC<NoteListItemProps> = React.memo(({
     note,
     video,
     isExpanded,
-    isActive,
     isPlaying,
     isEditing,
     isAddingNote,
@@ -123,10 +122,9 @@ export const NoteListItem: React.FC<NoteListItemProps> = React.memo(({
     newLineTrigger,
     isGeneral,
     readOnly,
+    layout,
     onToggleExpand,
     onSeek,
-    onMenuOpened,
-    onSelect,
     onStartEdit,
     onSaveEdit,
     onCancelEdit,
@@ -138,11 +136,16 @@ export const NoteListItem: React.FC<NoteListItemProps> = React.memo(({
     onDelete
 }) => {
     const isEditingTimestamp = !readOnly && editingTimestampId === note.id;
-    // Two hot zones, and each one owns exactly one meaning:
-    //   timestamp -> click plays, double click edits the timestamp.
-    //   the rest of the row -> click opens or folds it.
-    // The row itself has no double click: editing is reached from the row's
-    // own edit action, so a fast tap can only ever open or fold.
+    const isCard = layout === 'card';
+    // Set on mousedown when a blank header press begins an edit; read on the
+    // click that arrives after blur has already cleared `isEditing`.
+    const editBlankPressRef = useRef(false);
+
+    // A click's meaning is decided by the layout, not by the target:
+    //   card -> the header's blank space folds; the body is inert on click.
+    //   list -> the whole row folds, body included.
+    // Either way the timestamp plays, the three-dot menu opens the actions,
+    // and a double click on the body opens the editor.
 
     /** Timestamp block: seek the video. Seeking names a moment, never a fold. */
     const handleTimestampClick = (e: React.MouseEvent) => {
@@ -152,55 +155,77 @@ export const NoteListItem: React.FC<NoteListItemProps> = React.memo(({
     };
 
     /**
-     * The card opens and folds the note and lights it: one click shows the
-     * whole body, a second folds it, and the row stays lit either way. Only
-     * the card's own area answers — its padding, its frame and the header
-     * beside the timestamp. The whole body zone, text and panel alike, stops
-     * its own clicks, so reading never folds a note by accident. Elements with
-     * a meaning of their own stop their clicks too (the timestamp plays, the
-     * action row edits).
+     * List layout: a click on the row folds it. Card layout has no handler on
+     * the card itself — there the header owns folding and the body is inert.
+     * A click that ends a text drag carries a selection; that click only
+     * finished the selection and must not fold the row under the words.
      */
     const handleCardClick = (e: React.MouseEvent<HTMLElement>) => {
-        if (isEditing) return;
-        // A link keeps its own meaning and a button its own action; everything
-        // else on the card, the text included, folds and unfolds the note.
+        if (isCard || isEditing) return;
         if ((e.target as HTMLElement).closest('a, button')) return;
-        onToggleExpand(e, note.id);
-    };
-
-    /** A general note has no timestamp to seek: its first cell reads the note instead. */
-    const handleGeneralLabelClick = (e: React.MouseEvent<HTMLElement>) => {
-        e.stopPropagation();
-        if (isEditing) return;
+        if (hasLiveSelection()) return;
         onToggleExpand(e, note.id);
     };
 
     /**
-     * Double click on the body edits the note, folded or open alike.
-     *
-     * Reading stays a single click that does nothing here; typing is the second
-     * one, and it does not ask for the note to be open first. A link keeps its
-     * own meaning — opening a note is not an edit — so a double click that
-     * lands on one is left alone.
+     * Card layout: the blank space after the timestamp folds the note. Links,
+     * buttons and the timestamp editor keep their own meaning and stop here.
+     */
+    const handleHeaderClick = (e: React.MouseEvent<HTMLElement>) => {
+        if (!isCard) return;
+        // A press that started while editing already ended the edit on blur;
+        // its click only leaves the card open, it does not fold it. The mark
+        // is consumed here so it cannot carry over to a later click.
+        if (editBlankPressRef.current) {
+            editBlankPressRef.current = false;
+            return;
+        }
+        if (isEditing) return;
+        if ((e.target as HTMLElement).closest('a, button, [contenteditable]')) return;
+        onToggleExpand(e, note.id);
+    };
+
+    /**
+     * Remember whether a press on the header's blank space began in the
+     * editor. The blur that follows saves and closes the edit, so by the time
+     * the click arrives `isEditing` is already false — the ref is the only
+     * place that still knows this click was part of leaving the editor. Any
+     * press resets the mark first, so an abandoned press cannot leave a stale
+     * "don't fold" behind for the next click. Buttons, the timestamp and the
+     * timestamp editor keep their own gestures and set no mark.
+     */
+    const handleHeaderMouseDown = (e: React.MouseEvent<HTMLElement>) => {
+        if (!isCard) return;
+        editBlankPressRef.current = false;
+        if ((e.target as HTMLElement).closest('button, [role="button"], [contenteditable], a')) return;
+        editBlankPressRef.current = isEditing;
+    };
+
+    /**
+     * A general note's label is a caption, not a fold control: clicking it
+     * stops the row (or header) from folding underneath. The blank space after
+     * it still folds, exactly as on a timestamped note.
+     */
+    const handleGeneralLabelClick = (e: React.MouseEvent<HTMLElement>) => {
+        e.stopPropagation();
+    };
+
+    /**
+     * Double click on the body edits the note, folded or open alike. The view
+     * opens the row on the way in, so the editor's text stays visible when the
+     * edit ends. A link keeps its own meaning — opening a note is not an edit.
      */
     const handleBodyDoubleClick = (_e: React.MouseEvent<HTMLDivElement>) => {
         if (readOnly) return;
         // Own the word selection too: a double click selects it, and a caret
         // blinking beside a stray selection reads as a glitch.
         window.getSelection()?.removeAllRanges();
-        // Selection lights the row; it does not open or fold it. The editor
-        // replaces the body in place, so a folded row edits without first being
-        // expanded. Selection never seeks, so editing drags no video with it.
-        onSelect(note.id, note.timestampSec);
         onStartEdit(note.id, note.bodyMarkdown);
     };
 
     const handleTimestampDoubleClick = (e: React.MouseEvent) => {
         e.stopPropagation();
         if (readOnly) return;
-        // Editing a timestamp is still working on a row: say which row it is,
-        // or the highlight can sit on a different note than the one changing.
-        onSelect(note.id, note.timestampSec);
         const formattedValue = formatTimestamp(note.timestampSec);
         onStartTimestampEdit(note.id, formattedValue);
     };
@@ -219,11 +244,6 @@ export const NoteListItem: React.FC<NoteListItemProps> = React.memo(({
     /**
      * Copies the note as Markdown, prefixed with a link back to the video so a
      * pasted note lands somewhere it can be played from.
-     *
-     * General notes link to the video itself; timestamped ones link to the
-     * moment. The timestamp is formatted by the note's own position, not the
-     * video length — the same rule the card uses, so the copied line reads the
-     * same as the row it came from.
      */
     const copyNoteMarkdown = async () => {
         try {
@@ -247,11 +267,6 @@ export const NoteListItem: React.FC<NoteListItemProps> = React.memo(({
         }
     };
 
-    const handleCopyClick = (e: React.MouseEvent) => {
-        e.stopPropagation();
-        void copyNoteMarkdown();
-    };
-
     const handleDoneClick = (e: React.MouseEvent<HTMLButtonElement>) => {
         e.preventDefault();
         e.stopPropagation();
@@ -264,19 +279,14 @@ export const NoteListItem: React.FC<NoteListItemProps> = React.memo(({
         onCancelEdit();
     };
 
-    // The menu is for the reading state only: while editing, the rail beside the
-    // editor carries Done and Cancel, so the menu would only duplicate them.
-    // Copy is the exception: reading a note out of a read-only file is exactly
-    // when copying is wanted, so that mode keeps the menu open for it.
+    // The menu is for the reading state only: while editing, the phone's two
+    // buttons carry Done and Cancel, so the menu would only duplicate them.
     const canOpenMenu = !isEditingTimestamp && !isEditing;
 
     /** Builds the note menu and shows it at `pos`. */
     const showNoteMenu = (pos: { x: number; y: number }) => {
-        // The menu owns the following click: it must not fold the card too
-        onMenuOpened();
-
         const menu = new Menu();
-        
+
         if (!readOnly && !isEditing) {
             menu.addItem((item) => {
                 item
@@ -287,7 +297,7 @@ export const NoteListItem: React.FC<NoteListItemProps> = React.memo(({
                     });
             });
         }
-        
+
         if (!readOnly && !isGeneral) {
             menu.addItem((item) => {
                 item
@@ -299,7 +309,7 @@ export const NoteListItem: React.FC<NoteListItemProps> = React.memo(({
                     });
             });
         }
-        
+
         menu.addItem((item) => {
             item
                 .setTitle('Copy note as Markdown')
@@ -308,12 +318,12 @@ export const NoteListItem: React.FC<NoteListItemProps> = React.memo(({
                     void copyNoteMarkdown();
                 });
         });
-        
+
         // The separator belongs to the destructive action: a read-only note
         // has only Copy, and a divider under it divides nothing.
         if (!readOnly) {
             menu.addSeparator();
-            
+
             menu.addItem((item) => {
                 item
                     .setTitle('Delete note')
@@ -324,59 +334,42 @@ export const NoteListItem: React.FC<NoteListItemProps> = React.memo(({
                     });
             });
         }
-        
+
         menu.showAtPosition(pos);
     };
 
     const handleContextMenu = (e: React.MouseEvent) => {
-        // Disable context menu on mobile while the note is being edited
         if (!canOpenMenu) return;
-
+        // A right click on words the reader just selected belongs to the
+        // browser: its native menu offers Copy. With no selection the click is
+        // asking for the note's own actions, so the note menu still opens.
+        if (hasLiveSelection()) return;
         e.preventDefault();
         e.stopPropagation();
-
-        // The menu is about this row: light it before the menu opens, so the
-        // row the actions apply to is the row the list is on. It still must not
-        // move the video — the user came for the actions, not for a playhead.
-        onSelect(note.id, note.timestampSec);
         showNoteMenu({ x: e.clientX, y: e.clientY });
     };
 
-    /** Edit from the open card's action row. Local, so the card does not fold. */
-    const handleEditClick = (e: React.MouseEvent) => {
+    /** The card's three-dot menu: same actions as the row's right-click menu. */
+    const handleMenuClick = (e: React.MouseEvent<HTMLButtonElement>) => {
+        e.preventDefault();
         e.stopPropagation();
-        onStartEdit(note.id, note.bodyMarkdown);
+        if (!canOpenMenu) return;
+        showNoteMenu({ x: e.clientX, y: e.clientY });
     };
 
-    /** Delete from the open card's action row. */
-    const handleDelete = (e: React.MouseEvent) => {
-        e.stopPropagation();
-        confirmDeleteNote();
-    };
+    // A ref callback, not an effect: rows re-mount as the list changes, and an
+    // effect keyed on a stale value used to leave a button blank after a re-mount.
+    const setMenuIcon = useCallback((el: HTMLButtonElement | null) => {
+        if (!el) return;
+        el.empty();
+        setIcon(el, 'ellipsis');
+    }, []);
 
-    const editIconRef = useRef<HTMLButtonElement>(null);
-    const copyIconRef = useRef<HTMLButtonElement>(null);
-    const deleteIconRef = useRef<HTMLButtonElement>(null);
     const saveEditIconRef = useRef<HTMLButtonElement>(null);
     const cancelEditIconRef = useRef<HTMLButtonElement>(null);
     const timestampEditRef = useRef<HTMLDivElement>(null);
     const hasInitializedTimestampEdit = useRef(false);
     const skipNextSaveOnBlurRef = useRef(false);
-
-    useEffect(() => {
-        if (editIconRef.current) {
-            editIconRef.current.empty();
-            setIcon(editIconRef.current, 'pencil');
-        }
-        if (copyIconRef.current) {
-            copyIconRef.current.empty();
-            setIcon(copyIconRef.current, 'copy');
-        }
-        if (deleteIconRef.current) {
-            deleteIconRef.current.empty();
-            setIcon(deleteIconRef.current, 'trash');
-        }
-    }, [isActive]);
 
     useEffect(() => {
         if (saveEditIconRef.current) {
@@ -388,32 +381,25 @@ export const NoteListItem: React.FC<NoteListItemProps> = React.memo(({
             setIcon(cancelEditIconRef.current, 'x');
         }
     }, [isEditing]);
-    
+
     // Focus and select text when entering timestamp edit mode
     useEffect(() => {
         if (isEditingTimestamp && timestampEditRef.current && !hasInitializedTimestampEdit.current) {
-            // Set the initial text content
             timestampEditRef.current.textContent = editTimestampValue;
             timestampEditRef.current.focus();
-            // Select all text in contenteditable
-            const range =activeDocument.createRange();
+            const range = activeDocument.createRange();
             range.selectNodeContents(timestampEditRef.current);
             const selection = activeWindow.getSelection();
             selection?.removeAllRanges();
             selection?.addRange(range);
             hasInitializedTimestampEdit.current = true;
         } else if (!isEditingTimestamp) {
-            // Reset the flag when exiting edit mode
             hasInitializedTimestampEdit.current = false;
         }
     }, [isEditingTimestamp, editTimestampValue]);
 
-    // Three states, three bodies of markup. They share the note's data and the
-    // handlers, never a layout: every bug in this list came from one piece of
-    // markup trying to be a reading row, an open card and an editor at once.
     const cardClass = classNames('youtnote-plugin__note-card', {
         expanded: isExpanded,
-        'youtnote-plugin__active-note': isActive,
         'youtnote-plugin__playing-note': isPlaying,
         'youtnote-plugin__general-note': isGeneral,
     });
@@ -478,12 +464,6 @@ export const NoteListItem: React.FC<NoteListItemProps> = React.memo(({
         </span>
     );
 
-    // ---- One tree, as on main ----
-    // The card is built once and only its body changes: the editor replaces the
-    // text in place, and everything around it — header, actions, frame — is the
-    // same element before and after. Two separate trees per state is what made
-    // the action row vanish on entering an edit: it was drawn in the reading
-    // tree and simply not drawn in the editing one.
     return (
         <div
             className={classNames(cardClass, isEditing ? 'is-editing' : 'is-reading')}
@@ -493,23 +473,28 @@ export const NoteListItem: React.FC<NoteListItemProps> = React.memo(({
             <div
                 className={classNames(
                     'youtnote-plugin__note-header',
-                    // Editing puts the phone's two buttons on this line, and
-                    // that line has to hold the whole width; reading keeps the
-                    // header in the timestamp's column, as it always was.
                     isEditing && 'youtnote-plugin__note-edit-head',
                 )}
+                onClick={handleHeaderClick}
+                onMouseDown={handleHeaderMouseDown}
             >
                 {timestampNode}
+                {/* Card layout keeps the note's actions behind a three-dot
+                    button in this row. The list layout has no such button:
+                    its right-click / long-press menu already carries them. */}
+                {isCard && !isEditing && (
+                    <button
+                        ref={setMenuIcon}
+                        type="button"
+                        className="youtnote-plugin__note-menu-toggle"
+                        onClick={handleMenuClick}
+                        aria-label="Note actions"
+                    />
+                )}
                 {/* Phone only. The keyboard hides the note's footer and the
-                    menu, so these two are the way out of an edit there. On
-                    desktop they were a second way out beside Enter and the
-                    menu, sitting on the line of the text being edited. */}
+                    menu, so these two are the way out of an edit there. */}
                 {isEditing && Platform.isMobile && (
                     <div className="youtnote-plugin__edit-actions">
-                        {/* A brand new row is saved by leaving it; there is no
-                            original text to go back to, and cancelling leaves
-                            the (empty) row in place, so a second button would
-                            only offer the same thing twice. */}
                         {!isAddingNote && (
                             <button
                                 ref={cancelEditIconRef}
@@ -532,9 +517,6 @@ export const NoteListItem: React.FC<NoteListItemProps> = React.memo(({
             <NoteBodyZone onDoubleClick={isEditing ? undefined : handleBodyDoubleClick}>
                 {isEditing && !readOnly ? (
                     <div className="youtnote-plugin__note-editor-container" onClick={(e) => e.stopPropagation()}>
-                        {/* The editor reads its text once on mount and saves through a ref,
-                            so two edits in one tick would hand the second note the first
-                            note's text. Keying it by the note remounts it every time. */}
                         <ObsidianEditor
                             key={note.id}
                             app={app}
@@ -555,47 +537,6 @@ export const NoteListItem: React.FC<NoteListItemProps> = React.memo(({
                     />
                 )}
             </NoteBodyZone>
-            {/* An open note carries its own actions, as on main: edit and delete
-                under the text, behind a divider. While the note is being edited
-                the row stays where it is and greys out — a footer that goes away
-                moves the text under the caret. Copy is the one action a
-                read-only note keeps: it changes nothing, so the row is still
-                open for it. */}
-            {/* The actions belong to the lit row, not the open one: expanding
-                is reading, and a row being read is not a row being edited.
-                The list layout does not draw them at all (see the .is-list rule
-                in styles.css): a row is a line of notes, and its menu already
-                carries the same three actions. The card layout keeps them —
-                a card has a footer, a line does not. */}
-            {isActive && (
-                <div className="youtnote-plugin__note-actions" onClick={(e) => e.stopPropagation()}>
-                    {!readOnly && (
-                        <button
-                            ref={editIconRef}
-                            type="button"
-                            onClick={handleEditClick}
-                            disabled={isEditing}
-                            aria-label="Edit note"
-                        />
-                    )}
-                    <button
-                        ref={copyIconRef}
-                        type="button"
-                        onClick={handleCopyClick}
-                        disabled={isEditing}
-                        aria-label="Copy note as Markdown"
-                    />
-                    {!readOnly && (
-                        <button
-                            ref={deleteIconRef}
-                            type="button"
-                            onClick={handleDelete}
-                            disabled={isEditing}
-                            aria-label="Delete note"
-                        />
-                    )}
-                </div>
-            )}
         </div>
     );
 });

@@ -156,7 +156,8 @@ export interface NoteListItemProps {
     /** The note's video, absent when the note outlives it; copy-link uses it. */
     video: Video | null;
     isExpanded: boolean;
-    isActive: boolean;
+    /** Which layout owns the click gestures: card folds from the header, list from the body. */
+    layout: 'card' | 'list';
     /** Derived from the playback position: this note's segment is on screen now. */
     isPlaying: boolean;
     isEditing: boolean;
@@ -177,8 +178,6 @@ export interface NoteListItemProps {
     readOnly: boolean;
     onToggleExpand: (e: React.MouseEvent<HTMLElement>, noteId: NoteId) => void;
     onSeek: (noteId: NoteId, timestampSec: number) => void;
-    onMenuOpened: () => void;
-    onSelect: (noteId: NoteId, timestampSec: number) => void;
     onStartEdit: (noteId: NoteId, body: string) => void;
     onSaveEdit: () => void;
     onCancelEdit: () => void;

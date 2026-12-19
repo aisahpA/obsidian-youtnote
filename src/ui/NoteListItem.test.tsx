@@ -162,7 +162,7 @@ function makeProps(overrides: Partial<NoteListItemProps> = {}): NoteListItemProp
         note: makeNote(),
         video: TEST_VIDEO,
         isExpanded: true,
-        isActive: true,
+        layout: 'card',
         isPlaying: false,
         isEditing: false,
         isAddingNote: false,
@@ -176,8 +176,6 @@ function makeProps(overrides: Partial<NoteListItemProps> = {}): NoteListItemProp
         readOnly: false,
         onToggleExpand: vi.fn(),
         onSeek: vi.fn(),
-        onMenuOpened: vi.fn(),
-        onSelect: vi.fn(),
         onStartEdit: vi.fn(),
         onSaveEdit: vi.fn(),
         onCancelEdit: vi.fn(),
@@ -209,48 +207,41 @@ function walkVNodes(node: unknown, visit: (vnode: VNodeLike) => void): void {
     walkVNodes(vnode.props?.children, visit);
 }
 
-function childVNodes(node: VNodeLike): VNodeLike[] {
-    const children = node.props?.children;
-    const list = Array.isArray(children) ? children : children === undefined ? [] : [children];
-    return list.filter((child): child is VNodeLike => !!child && typeof child === 'object');
-}
-
-function actionContainers(tree: VNodeLike): VNodeLike[] {
-    const found: VNodeLike[] = [];
+function vnodeWithClass(tree: VNodeLike, className: string): VNodeLike {
+    let found: VNodeLike | undefined;
     walkVNodes(tree, vnode => {
-        const className = vnode.props?.className;
-        if (typeof className === 'string' && className.split(/\s+/).includes('youtnote-plugin__note-actions')) {
-            found.push(vnode);
-        }
+        const value = vnode.props?.className;
+        if (typeof value === 'string' && value.split(/\s+/).includes(className)) found = vnode;
     });
+    if (!found) throw new Error(`the note header has no ${className}`);
     return found;
 }
 
-function actionButtons(tree: VNodeLike): VNodeLike[] {
-    const containers = actionContainers(tree);
-    expect(containers).toHaveLength(1);
-    return childVNodes(containers[0]);
-}
-
-function clickHandlerName(vnode: VNodeLike): string | undefined {
-    const onClick = vnode.props?.onClick;
-    return typeof onClick === 'function' ? onClick.name : undefined;
-}
-
-function invokeClick(vnode: VNodeLike) {
+function invokeClick(vnode: VNodeLike, event: Record<string, unknown> = {}) {
     const onClick = vnode.props?.onClick;
     if (typeof onClick !== 'function') throw new Error('vnode has no onClick handler');
     const stopPropagation = vi.fn();
-    (onClick as (e: unknown) => void)({ stopPropagation });
+    (onClick as (e: unknown) => void)({ stopPropagation, ...event });
     return stopPropagation;
 }
 
-function openContextMenu(tree: VNodeLike) {
-    const onContextMenu = tree.props?.onContextMenu;
-    if (typeof onContextMenu !== 'function') throw new Error('root vnode has no onContextMenu handler');
+/** Stubs a live text selection so the selection-aware handlers can be tested. */
+function stubSelection(text: string) {
+    vi.stubGlobal('window', {
+        setTimeout,
+        clearTimeout,
+        getSelection: () => ({ isCollapsed: text.length === 0, toString: () => text }),
+    });
+}
+
+/** Opens the note menu the way the reader does: right click or the three-dot button. */
+function openMenu(tree: VNodeLike, via: 'context' | 'button' = 'context') {
+    const node = via === 'button' ? vnodeWithClass(tree, 'youtnote-plugin__note-menu-toggle') : tree;
+    const handler = via === 'button' ? node.props?.onClick : tree.props?.onContextMenu;
+    if (typeof handler !== 'function') throw new Error('the note has no menu opener');
     const preventDefault = vi.fn();
     const stopPropagation = vi.fn();
-    (onContextMenu as (e: unknown) => void)({ preventDefault, stopPropagation, nativeEvent: {}, clientX: 10, clientY: 20 });
+    (handler as (e: unknown) => void)({ preventDefault, stopPropagation, nativeEvent: {}, clientX: 10, clientY: 20 });
     return { preventDefault, stopPropagation };
 }
 
@@ -266,12 +257,6 @@ function copyMenuItem(menu: RecordedMenu): RecordedMenuItem {
     return item;
 }
 
-function copyActionButton(tree: VNodeLike): VNodeLike {
-    const button = actionButtons(tree).find(entry => clickHandlerName(entry) === 'handleCopyClick');
-    if (!button) throw new Error('note actions have no copy button');
-    return button;
-}
-
 beforeEach(() => {
     writeText.mockReset();
     menuInstances.length = 0;
@@ -285,15 +270,28 @@ afterEach(() => {
     vi.restoreAllMocks();
 });
 
-describe('NoteListItem copy action', () => {
-    it('orders the action buttons as edit, copy, delete for an expanded writable note', () => {
+describe('NoteListItem menu actions', () => {
+    it('orders menu items as edit, edit timestamp, copy, delete', () => {
         const { tree } = renderNoteItem();
-        expect(actionButtons(tree).map(clickHandlerName)).toEqual(['handleEditClick', 'handleCopyClick', 'handleDelete']);
+        openMenu(tree);
+
+        const menu = lastMenu();
+        expect(menu.position).toEqual({ x: 10, y: 20 });
+        expect(menu.items.map(item => item.icon)).toEqual(['pencil', 'clock', 'copy', 'trash']);
+        expect(menu.separators).toBe(1);
     });
 
-    it('renders no action buttons when the row is not the lit one', () => {
-        const { tree } = renderNoteItem({ isActive: false });
-        expect(actionContainers(tree)).toHaveLength(0);
+    it('opens the same menu from the card three-dot button', () => {
+        const { tree } = renderNoteItem();
+        openMenu(tree, 'button');
+
+        expect(lastMenu().items.map(item => item.icon)).toEqual(['pencil', 'clock', 'copy', 'trash']);
+    });
+
+    it('omits edit timestamp for general notes but keeps copy', () => {
+        const { tree } = renderNoteItem({ isGeneral: true });
+        openMenu(tree);
+        expect(lastMenu().items.map(item => item.icon)).toEqual(['pencil', 'copy', 'trash']);
     });
 
     it('copies a timestamped note with a link to that moment', async () => {
@@ -301,19 +299,20 @@ describe('NoteListItem copy action', () => {
         const body = '# Heading\n\nSome **markdown** body';
         const { tree } = renderNoteItem({ note: makeNote({ bodyMarkdown: body }) });
 
-        const stopPropagation = invokeClick(copyActionButton(tree));
+        openMenu(tree);
+        copyMenuItem(lastMenu()).click();
         await flushPromises();
 
-        expect(stopPropagation).toHaveBeenCalled();
         expect(writeText).toHaveBeenCalledWith(`[2:05](https://youtu.be/${YT_ID}?t=125)\n${body}`);
         expect(showYoutnoteNotice).toHaveBeenCalledTimes(1);
     });
 
-    it('formats the copied timestamp by the note\'s own position, like the card', async () => {
+    it('formats the copied timestamp by the note\'s own position', async () => {
         writeText.mockResolvedValue(undefined);
         const { tree } = renderNoteItem({ note: makeNote({ timestampSec: 3725 }) });
 
-        invokeClick(copyActionButton(tree));
+        openMenu(tree);
+        copyMenuItem(lastMenu()).click();
         await flushPromises();
 
         expect(writeText.mock.calls[0]?.[0]).toMatch(new RegExp(`^\\[1:02:05\\]\\(https://youtu\\.be/${YT_ID}\\?t=3725\\)`));
@@ -324,7 +323,8 @@ describe('NoteListItem copy action', () => {
         const body = 'General **markdown** note';
         const { tree } = renderNoteItem({ isGeneral: true, note: makeNote({ bodyMarkdown: body, timestampSec: -1 }) });
 
-        invokeClick(copyActionButton(tree));
+        openMenu(tree);
+        copyMenuItem(lastMenu()).click();
         await flushPromises();
 
         expect(writeText).toHaveBeenCalledWith(`[Test Video](${TEST_VIDEO.url})\n\n${body}`);
@@ -338,7 +338,8 @@ describe('NoteListItem copy action', () => {
             note: makeNote({ bodyMarkdown: 'body', timestampSec: -1 }),
         });
 
-        invokeClick(copyActionButton(tree));
+        openMenu(tree);
+        copyMenuItem(lastMenu()).click();
         await flushPromises();
 
         expect(writeText).toHaveBeenCalledWith(`[${TEST_VIDEO.url}](${TEST_VIDEO.url})\n\nbody`);
@@ -349,7 +350,8 @@ describe('NoteListItem copy action', () => {
         const url = 'https://example.com/watch/abc';
         const { tree } = renderNoteItem({ video: { ...TEST_VIDEO, url }, note: makeNote({ timestampSec: 30 }) });
 
-        invokeClick(copyActionButton(tree));
+        openMenu(tree);
+        copyMenuItem(lastMenu()).click();
         await flushPromises();
 
         expect(writeText).toHaveBeenCalledWith(`[0:30](${url})\n# Heading\n\nSome **markdown** body`);
@@ -360,7 +362,8 @@ describe('NoteListItem copy action', () => {
         const body = 'Note without video context';
         const { tree } = renderNoteItem({ video: null, note: makeNote({ bodyMarkdown: body }) });
 
-        invokeClick(copyActionButton(tree));
+        openMenu(tree);
+        copyMenuItem(lastMenu()).click();
         await flushPromises();
 
         expect(writeText).toHaveBeenCalledWith(body);
@@ -371,72 +374,20 @@ describe('NoteListItem copy action', () => {
         const consoleSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
         const { tree } = renderNoteItem();
 
-        invokeClick(copyActionButton(tree));
+        openMenu(tree);
+        copyMenuItem(lastMenu()).click();
         await flushPromises();
 
         expect(vi.mocked(showYoutnoteNotice).mock.calls[0]?.[1]).toMatchObject({ severity: 'error' });
         consoleSpy.mockRestore();
     });
 
-    it('disables the copy button while the note is being edited', () => {
-        const { tree } = renderNoteItem({ isEditing: true });
-        expect(copyActionButton(tree).props?.disabled).toBe(true);
-    });
-
-    it('orders context menu items as edit, edit timestamp, copy, delete', () => {
-        const { tree } = renderNoteItem();
-        openContextMenu(tree);
-
-        const menu = lastMenu();
-        expect(menu.position).toEqual({ x: 10, y: 20 });
-        expect(menu.items.map(item => item.icon)).toEqual(['pencil', 'clock', 'copy', 'trash']);
-        expect(menu.separators).toBe(1);
-    });
-
-    it('omits edit timestamp for general notes but keeps copy', () => {
-        const { tree } = renderNoteItem({ isGeneral: true });
-        openContextMenu(tree);
-
-        expect(lastMenu().items.map(item => item.icon)).toEqual(['pencil', 'copy', 'trash']);
-    });
-
-    it('copies from the context menu item', async () => {
+    it('offers only the copy item for a read-only note', async () => {
         writeText.mockResolvedValue(undefined);
-        const body = 'General **markdown** note';
-        const { tree } = renderNoteItem({ isGeneral: true, note: makeNote({ bodyMarkdown: body, timestampSec: -1 }) });
-        openContextMenu(tree);
-
-        copyMenuItem(lastMenu()).click();
-        await flushPromises();
-
-        expect(writeText).toHaveBeenCalledWith(`[Test Video](${TEST_VIDEO.url})\n\n${body}`);
-        expect(showYoutnoteNotice).toHaveBeenCalledTimes(1);
-    });
-
-    it('shows only the copy action for an expanded read-only note', () => {
-        const { tree } = renderNoteItem({ readOnly: true });
-        expect(actionButtons(tree).map(clickHandlerName)).toEqual(['handleCopyClick']);
-    });
-
-    it('copies from the action button in read-only mode', async () => {
-        writeText.mockResolvedValue(undefined);
-        const body = 'Read-only **markdown**';
+        const body = 'Read-only menu copy';
         const { tree } = renderNoteItem({ readOnly: true, note: makeNote({ bodyMarkdown: body }) });
 
-        invokeClick(copyActionButton(tree));
-        await flushPromises();
-
-        expect(writeText).toHaveBeenCalledWith(`[2:05](https://youtu.be/${YT_ID}?t=125)\n${body}`);
-        expect(showYoutnoteNotice).toHaveBeenCalledTimes(1);
-    });
-
-    it('offers only the copy item in the context menu of a read-only note', async () => {
-        writeText.mockResolvedValue(undefined);
-        const body = 'Read-only context menu copy';
-        const { tree } = renderNoteItem({ readOnly: true, note: makeNote({ bodyMarkdown: body }) });
-
-        expect(openContextMenu(tree).preventDefault).toHaveBeenCalled();
-
+        expect(openMenu(tree).preventDefault).toHaveBeenCalled();
         const menu = lastMenu();
         expect(menu.items).toHaveLength(1);
         expect(menu.items[0]?.icon).toBe('copy');
@@ -448,25 +399,141 @@ describe('NoteListItem copy action', () => {
         expect(writeText).toHaveBeenCalledWith(`[2:05](https://youtu.be/${YT_ID}?t=125)\n${body}`);
     });
 
-    it('lights the row before its menu opens, so the menu is about a named row', () => {
-        const { tree, props } = renderNoteItem({ isActive: false });
-        openContextMenu(tree);
-        expect(props.onSelect).toHaveBeenCalledWith(props.note.id, props.note.timestampSec);
-    });
-
-    it('does not open the context menu while editing a timestamp', () => {
+    it('does not open the menu while editing a timestamp', () => {
         const note = makeNote();
         const { tree } = renderNoteItem({ editingTimestampId: note.id });
-
-        expect(openContextMenu(tree).preventDefault).not.toHaveBeenCalled();
+        expect(openMenu(tree).preventDefault).not.toHaveBeenCalled();
         expect(menuInstances).toHaveLength(0);
     });
+
+    it('has no three-dot button while editing the body', () => {
+        const { tree } = renderNoteItem({ isEditing: true });
+        expect(() => vnodeWithClass(tree, 'youtnote-plugin__note-menu-toggle')).toThrow();
+    });
+
+    it('leaves a right click with selected text to the browser, so Copy stays available', () => {
+        stubSelection('selected words');
+        const { tree } = renderNoteItem();
+        expect(openMenu(tree).preventDefault).not.toHaveBeenCalled();
+        expect(menuInstances).toHaveLength(0);
+    });
+
+    it('still opens the note menu when no text is selected', () => {
+        stubSelection('');
+        const { tree } = renderNoteItem();
+        expect(openMenu(tree).preventDefault).toHaveBeenCalled();
+        expect(menuInstances).toHaveLength(1);
+    });
 });
+
+describe('NoteListItem click zones', () => {
+    it('card: a click on the card body does not fold', () => {
+        const { tree, props } = renderNoteItem({ layout: 'card' });
+        (tree.props!.onClick as (e: unknown) => void)({ target: { closest: () => null } });
+        expect(props.onToggleExpand).not.toHaveBeenCalled();
+    });
+
+    it('card: a click on the header blank space folds', () => {
+        const { tree, props } = renderNoteItem({ layout: 'card' });
+        const header = vnodeWithClass(tree, 'youtnote-plugin__note-header');
+        (header.props!.onClick as (e: unknown) => void)({ target: { closest: () => null } });
+        expect(props.onToggleExpand).toHaveBeenCalledWith(expect.anything(), props.note.id);
+    });
+
+    it('card: a click on a button in the header does not fold', () => {
+        const { tree, props } = renderNoteItem({ layout: 'card' });
+        const header = vnodeWithClass(tree, 'youtnote-plugin__note-header');
+        (header.props!.onClick as (e: unknown) => void)({ target: { closest: () => ({}) } });
+        expect(props.onToggleExpand).not.toHaveBeenCalled();
+    });
+
+    it('list: a click on the row folds', () => {
+        const { tree, props } = renderNoteItem({ layout: 'list' });
+        (tree.props!.onClick as (e: unknown) => void)({ target: { closest: () => null } });
+        expect(props.onToggleExpand).toHaveBeenCalledWith(expect.anything(), props.note.id);
+    });
+
+    it('list: a click that ends a text drag does not fold', () => {
+        stubSelection('selected words');
+        const { tree, props } = renderNoteItem({ layout: 'list' });
+        (tree.props!.onClick as (e: unknown) => void)({ target: { closest: () => null } });
+        expect(props.onToggleExpand).not.toHaveBeenCalled();
+    });
+
+    it('list: no three-dot button — the row menu carries the actions', () => {
+        const { tree } = renderNoteItem({ layout: 'list' });
+        expect(() => vnodeWithClass(tree, 'youtnote-plugin__note-menu-toggle')).toThrow();
+    });
+
+    it('a general note label click does not fold', () => {
+        const { tree, props } = renderNoteItem({ isGeneral: true, note: makeNote({ timestampSec: -1 }) });
+        invokeClick(vnodeWithClass(tree, 'youtnote-plugin__general-note-label'));
+        expect(props.onToggleExpand).not.toHaveBeenCalled();
+    });
+});
+
+describe('NoteListItem editing header press', () => {
+    function pressHeader(tree: VNodeLike, closest: () => unknown) {
+        const header = vnodeWithClass(tree, 'youtnote-plugin__note-header');
+        const onMouseDown = header.props?.onMouseDown;
+        if (typeof onMouseDown !== 'function') throw new Error('the header has no mousedown handler');
+        (onMouseDown as (e: unknown) => void)({ target: { closest } });
+    }
+
+    function clickHeader(tree: VNodeLike, closest: () => unknown = () => null) {
+        const header = vnodeWithClass(tree, 'youtnote-plugin__note-header');
+        const onClick = header.props?.onClick;
+        if (typeof onClick !== 'function') throw new Error('the header has no click handler');
+        (onClick as (e: unknown) => void)({ target: { closest }, stopPropagation: vi.fn() });
+    }
+
+    // The ref lives in a stable mock slot: rendering the reading state after
+    // the edit press reuses it, which is exactly what happens when blur clears
+    // `isEditing` between mousedown and click.
+    it('a blank press while editing leaves the card open when the click arrives', () => {
+        const editing = renderNoteItem({ isEditing: true });
+        pressHeader(editing.tree, () => null);
+        const reading = renderNoteItem({ isEditing: false });
+        clickHeader(reading.tree);
+        expect(reading.props.onToggleExpand).not.toHaveBeenCalled();
+    });
+
+    it('consumes the mark so the next click folds again', () => {
+        const editing = renderNoteItem({ isEditing: true });
+        pressHeader(editing.tree, () => null);
+        const reading = renderNoteItem({ isEditing: false });
+        clickHeader(reading.tree);
+        clickHeader(reading.tree);
+        expect(reading.props.onToggleExpand).toHaveBeenCalledTimes(1);
+    });
+
+    it('buttons and the timestamp set no mark', () => {
+        const editing = renderNoteItem({ isEditing: true });
+        pressHeader(editing.tree, () => ({}));
+        const reading = renderNoteItem({ isEditing: false });
+        clickHeader(reading.tree);
+        expect(reading.props.onToggleExpand).toHaveBeenCalledTimes(1);
+    });
+
+    it('a blank press while reading sets no mark', () => {
+        const reading = renderNoteItem({ isEditing: false });
+        pressHeader(reading.tree, () => null);
+        clickHeader(reading.tree);
+        expect(reading.props.onToggleExpand).toHaveBeenCalledTimes(1);
+    });
+
+    it('list layout sets no mark', () => {
+        const list = renderNoteItem({ isEditing: true, layout: 'list' });
+        pressHeader(list.tree, () => null);
+        const card = renderNoteItem({ isEditing: false, layout: 'card' });
+        clickHeader(card.tree);
+        expect(card.props.onToggleExpand).toHaveBeenCalledTimes(1);
+    });
+});
+
 describe('NoteListItem double click', () => {
-    it('opens the editor through selection, without folding or seeking the row', () => {
+    it('opens the editor without folding or seeking the row', () => {
         const removeAllRanges = vi.fn();
-        // The body handler clears a stray word selection; the harness window is
-        // a bare object, so the selection has to be lent to it here.
         vi.stubGlobal('window', { setTimeout, clearTimeout, getSelection: () => ({ removeAllRanges }) });
         const { tree, props } = renderNoteItem({ isExpanded: false });
 
@@ -477,12 +544,21 @@ describe('NoteListItem double click', () => {
         expect(zone).toBeDefined();
         (zone!.props!.onDoubleClick as (e: unknown) => void)({ target: { closest: () => null } });
 
-        // Selection is what opens the row; the open then comes with the edit.
-        // Two more gestures would make this one double click do three things.
-        expect(props.onSelect).toHaveBeenCalledWith(props.note.id, props.note.timestampSec);
         expect(props.onStartEdit).toHaveBeenCalledWith(props.note.id, props.note.bodyMarkdown);
         expect(props.onToggleExpand).not.toHaveBeenCalled();
         expect(removeAllRanges).toHaveBeenCalled();
+    });
+
+    it('leaves the body presses alone so text can be dragged and selected', () => {
+        const { tree } = renderNoteItem();
+        // The body zone is a child component: its class is computed inside
+        // that component, so find it by the double-click handler it owns.
+        let zone: VNodeLike | undefined;
+        walkVNodes(tree, vnode => {
+            if (typeof vnode.props?.onDoubleClick === 'function') zone = vnode;
+        });
+        expect(zone).toBeDefined();
+        expect(zone!.props?.onMouseDown).toBeUndefined();
     });
 });
 

@@ -744,7 +744,7 @@ to avoid conflicts with other plugins */
    paints its native control look even over a transparent background. Named
    one by one instead of a catch-all, so the rows that already size their icons
    (search-clear, the tool row above) keep their own numbers. */
-.youtnote-plugin__note-actions button,
+.youtnote-plugin__note-menu-toggle,
 .youtnote-plugin__plugin-container .youtnote-plugin__small-btn,
 button.youtnote-plugin__add-btn,
 .youtnote-plugin__mobile-save-btn {
@@ -763,7 +763,7 @@ button.youtnote-plugin__add-btn,
     appearance: none;
 }
 
-.youtnote-plugin__note-actions button > svg,
+.youtnote-plugin__note-menu-toggle > svg,
 .youtnote-plugin__plugin-container .youtnote-plugin__small-btn > svg,
 button.youtnote-plugin__add-btn > svg,
 .youtnote-plugin__mobile-save-btn > svg {
@@ -772,7 +772,7 @@ button.youtnote-plugin__add-btn > svg,
     flex: 0 0 auto;
 }
 
-.is-mobile .youtnote-plugin__note-actions button > svg,
+.is-mobile .youtnote-plugin__note-menu-toggle > svg,
 .is-mobile .youtnote-plugin__plugin-container .youtnote-plugin__small-btn > svg,
 .is-mobile button.youtnote-plugin__add-btn > svg,
 .is-mobile .youtnote-plugin__mobile-save-btn > svg {
@@ -1375,18 +1375,6 @@ button.youtnote-plugin__add-btn > svg,
     transition: background-color 0.15s ease, box-shadow 0.15s ease;
 }
 
-/* Hover is a frame, not a fill: the row or card under the pointer gets a faint
-   border and nothing else — same surface, same ink — so "under the pointer"
-   and "open" never share a look. `--text-faint` is strong enough to see on a
-   dark surface, where `--background-modifier-border-hover` all but vanishes. */
-/* The layout blocks below colour the card's frame at the same specificity, so
-   the hover rule has to name the layout too; it stays above the state rules so
-   accent (lit, playing) still wins over "under the pointer". */
-.youtnote-plugin__notes-list.is-card .youtnote-plugin__note-card:hover,
-.youtnote-plugin__notes-list.is-list .youtnote-plugin__note-card:hover {
-    border-color: var(--text-faint);
-}
-
 /* Opening a note reveals the rest of its text and changes nothing else. It used
    to force the background to transparent (so a click visibly dropped the row's
    fill) and recolour the text; both read as "the row became a different thing".
@@ -1485,12 +1473,6 @@ button.youtnote-plugin__add-btn > svg,
     line-height: 1.5;
 }
 
-/* The chevron stays in the DOM (it is rendered by setIcon) but stays hidden:
-   the header is plain text and the expand state is shown on the card. */
-.youtnote-plugin__note-header-icon {
-    display: none;
-}
-
 /* ---------------------------------------------------------------------------
    List layout (Settings → Note layout → List)
    A plain row per note: the timestamp column and the text, the two grid cells
@@ -1533,29 +1515,6 @@ button.youtnote-plugin__add-btn > svg,
 
 .youtnote-plugin__notes-list.is-list .youtnote-plugin__timestamp.youtnote-plugin__timestamp--playable {
     align-self: flex-start;
-}
-
-/* A playing row marks itself with the whole frame, and with a heavier edge on
-   the left: the frame says "this row", the thick edge says "and it is the one
-   that is playing". The row used to fill its pill instead, which after the
-   play triangle went was the loudest thing in the pane — it read as a button
-   pressed rather than as a position. A 2px left edge on the base 1px border
-   keeps the box the same size (the other edges lose a pixel of padding, not the
-   row its width), so nothing shifts when playback moves from one row to the
-   next. */
-.youtnote-plugin__notes-list.is-list .youtnote-plugin__note-card.youtnote-plugin__playing-note,
-.youtnote-plugin__notes-list.is-list .youtnote-plugin__note-card.youtnote-plugin__playing-note.youtnote-plugin__active-note {
-    border-color: var(--interactive-accent);
-    border-left-width: 2px;
-    /* One pixel wider on the left, one less on the right: the text stays where
-       it was instead of sliding 1px every time the line starts playing. */
-    padding-left: 1px;
-    padding-right: 7px;
-    box-shadow: none;
-}
-
-.youtnote-plugin__notes-list.is-list .youtnote-plugin__note-card.youtnote-plugin__playing-note::before {
-    content: none;
 }
 
 /* A row's text is centred on its pill, not levelled by its first line.
@@ -1720,22 +1679,6 @@ button.youtnote-plugin__add-btn > svg,
 
 /* The note the video is actually playing right now. It follows the progress,
    not the selection: a note being read is not the same thing as a note playing. */
-.youtnote-plugin__note-card.youtnote-plugin__playing-note {
-    position: relative;
-}
-
-.youtnote-plugin__note-card.youtnote-plugin__playing-note::before {
-    content: "";
-    position: absolute;
-    top: 2px;
-    bottom: 2px;
-    left: 0;
-    width: 2px;
-    border-radius: 1px;
-    background-color: var(--interactive-accent);
-    pointer-events: none;
-}
-
 /* Playing marks the triangle, nothing else. Colouring the whole pill put a
    second accent frame inside the row's own accent frame — two boxes for one
    position. The row already says "this line", the arrow says "here". */
@@ -1912,66 +1855,50 @@ button.youtnote-plugin__add-btn > svg,
     margin-top: 0;
 }
 
-/* An open note carries its own actions under its text, as on main: a divider,
-   then edit and delete at the right end. They are a block of the card, so every
-   layout gets them — a row and a card differ in their frame, not in what a note
-   can do once it is open. */
-.youtnote-plugin__note-actions {
-    display: flex;
-    justify-content: flex-end;
-    gap: var(--size-4-2);
-    padding-top: var(--size-4-2);
-    border-top: var(--border-width) solid var(--background-modifier-border);
-}
-
-/* Inside the base row grid: the divider has to run the full width of the note,
-   so the row spans both columns and starts under the text. */
-.youtnote-plugin__note-card > .youtnote-plugin__note-actions {
-    grid-column: 1 / -1;
-}
-
-.youtnote-plugin__note-actions button {
-    display: flex;
+/* The card's three-dot menu sits at the right end of the header line. Its
+   actions are the same ones the row's right-click / long-press menu carries;
+   the list layout draws no such button, so this is card-only. */
+.youtnote-plugin__note-menu-toggle {
+    display: inline-flex;
     align-items: center;
     justify-content: center;
-    padding: var(--size-4-1);
+    flex: 0 0 auto;
+    margin-left: auto;
+    width: 20px;
+    height: 20px;
+    padding: 0;
     border: none;
-    border-radius: var(--button-radius);
+    border-radius: var(--radius-s);
     background: transparent;
     color: var(--text-muted);
     box-shadow: none;
     cursor: var(--cursor-link);
-    transition: background-color 0.15s ease, color 0.15s ease;
+    appearance: none;
 }
 
-.youtnote-plugin__note-actions button:hover:not(:disabled) {
+.youtnote-plugin__note-menu-toggle:hover {
     color: var(--text-normal);
     background-color: var(--background-modifier-hover);
 }
 
-/* While the note is being edited the row stays where it is and greys out: the
-   buttons are still there, they just cannot do anything until the edit ends. */
-.youtnote-plugin__note-actions button:disabled {
-    opacity: 0.3;
-    cursor: var(--cursor);
-    pointer-events: none;
+.youtnote-plugin__note-menu-toggle:focus-visible {
+    outline: 2px solid var(--interactive-accent);
+    outline-offset: 1px;
 }
 
-/* In list mode the actions are not drawn at all: a row is a line of notes, and
-   three icon buttons under every open line is what made "收起工具栏" a request
-   in the first place. The row's own menu (right click, and the long press that
-   stands in for it on a phone) already carries edit, copy and delete, so the
-   row loses nothing it cannot reach — and it stops taking two lines to say one.
-   The card (grid) layout keeps the row: a card has a footer, a line does not. */
-.youtnote-plugin__notes-list.is-list .youtnote-plugin__note-actions {
-    display: none;
-}
-
-/* Same finger target as the phone's edit buttons in the head. */
-.is-mobile .youtnote-plugin__note-actions button {
+/* Thumb-sized hit area on a phone without widening the header. */
+.is-mobile .youtnote-plugin__note-menu-toggle::after {
+    content: '';
+    position: absolute;
+    top: 50%;
+    left: 50%;
     width: 40px;
     height: 40px;
-    border-radius: var(--radius-m);
+    transform: translate(-50%, -50%);
+}
+
+.is-mobile .youtnote-plugin__note-menu-toggle {
+    position: relative;
 }
 
 .youtnote-plugin__edit-actions {
@@ -2041,25 +1968,6 @@ button.youtnote-plugin__add-btn > svg,
 .youtnote-plugin__edit-action.youtnote-plugin__edit-cancel:hover,
 .youtnote-plugin__edit-action.youtnote-plugin__edit-cancel:focus-visible {
     color: var(--text-error);
-}
-
-/* ---------------------------------------------------------------------------
-   Playing note
-   Derived from the playback position, never from a click. It stays quiet: a
-   tinted rail and a 2px spine, no expansion, so it cannot fight the note the
-   reader has opened.
-   --------------------------------------------------------------------------- */
-.youtnote-plugin__note-card.youtnote-plugin__playing-note {
-    box-shadow: inset 2px 0 0 var(--interactive-accent);
-}
-
-/* The playing tint never overlaps the open-note tint: the open note keeps its
-   own background, the play mark is the spine only. */
-/* Only a note that is actually playing keeps the spine; opening a note never
-   adds one. */
-.youtnote-plugin__note-card.youtnote-plugin__playing-note,
-.youtnote-plugin__note-card.youtnote-plugin__active-note.youtnote-plugin__playing-note {
-    box-shadow: inset 2px 0 0 var(--interactive-accent);
 }
 
 /* Note content column: always the second grid cell and always normal flow, so
@@ -2151,7 +2059,7 @@ button.youtnote-plugin__add-btn > svg,
 .youtnote-plugin__note-body {
     font-family: var(--font-text);
     font-size: var(--font-text-size);
-    color: var(--text-muted);
+    color: var(--text-normal);
     line-height: 1.5;
     white-space: pre-wrap;
     /* Collapsed state by default: one line, and only what is actually there.
@@ -2163,19 +2071,11 @@ button.youtnote-plugin__add-btn > svg,
     overflow: hidden;
 }
 
-/* The lit row reads brighter. Only the colour changes — no size, no weight —
-   so the line box stays exactly where it was. An open row keeps the folded
-   row's ink: opening is about how much text shows, not about being selected. */
-.youtnote-plugin__note-card.youtnote-plugin__active-note .youtnote-plugin__note-body,
-.youtnote-plugin__note-card.youtnote-plugin__active-note .youtnote-plugin__markdown-note-body {
-    color: var(--text-normal);
-}
-
 /* Markdown-rendered note body */
 .youtnote-plugin__markdown-note-body {
     font-family: var(--font-text);
     font-size: var(--font-text-size);
-    color: var(--text-muted);
+    color: var(--text-normal);
     /* One leading for folded and open alike, and the same value the folded cap
        is computed from, so opening a note never reflows the line that was
        already visible. */
@@ -2198,6 +2098,11 @@ button.youtnote-plugin__add-btn > svg,
        panel out to the zone for exactly this reason. */
     min-height: 1.5em;
     cursor: var(--cursor-link);
+    /* Obsidian sets `user-select: none` on the app container, so a reader
+       cannot drag-select a word until the reading body opts back in. The
+       card's panel zone below does the same for its blank padding. */
+    user-select: text;
+    -webkit-user-select: text;
     /* Handle very long words that would overflow */
     word-wrap: break-word;
     overflow-wrap: break-word;
@@ -2220,29 +2125,12 @@ button.youtnote-plugin__add-btn > svg,
     line-height: var(--youtnote-note-line-height, 1.5);
 }
 
-/* Selecting a row does not draw a box around it. A line of notes is a line, not
-   a card, and on a row the accent frame also drew a 1px rectangle around the
-   empty timestamp column. The row says "this one" with its ink instead — the
-   brighter text of the lit row (see the `--text-normal` rule further up, which
-   serves both layouts) and nothing else: no border, no fill, no accent colour.
-   The frame stays in the box as `transparent` (not `none`) so the row does not
-   shift by a pixel, and the hover frame is outranked here: the row you just
-   clicked should not flash a box under the pointer. */
-.youtnote-plugin__notes-list.is-list .youtnote-plugin__note-card.youtnote-plugin__active-note,
-.youtnote-plugin__notes-list.is-list .youtnote-plugin__note-card.youtnote-plugin__active-note:hover {
-    border-color: transparent;
-}
-
 /* Editing draws its own accent frame inside the row (the box around the
-   editor), so the row's outer frame goes: two accent borders, one inside the
-   other, read as a selected card that happens to contain a field rather than
-   as a field being typed in. `transparent`, not `none`: the base card keeps
-   its border box, so the row does not jump when the edit starts or ends. The
-   hover and lit rules are named too — same specificity, so only the ones
-   listed stop painting. */
+   editor), so the row's outer frame stays gone. `transparent`, not `none`: the
+   base card keeps its border box, so the row does not jump when the edit starts
+   or ends. */
 .youtnote-plugin__notes-list.is-list .youtnote-plugin__note-card.is-editing,
-.youtnote-plugin__notes-list.is-list .youtnote-plugin__note-card.is-editing:hover,
-.youtnote-plugin__notes-list.is-list .youtnote-plugin__note-card.is-editing.youtnote-plugin__active-note {
+.youtnote-plugin__notes-list.is-list .youtnote-plugin__note-card.is-editing:hover {
     border-color: transparent;
 }
 
@@ -2771,31 +2659,11 @@ button.youtnote-plugin__add-btn {
     transition: background-color 0.15s ease;
 }
 
-/* Selecting a note marks its frame, it does not fill it. The playing note does
-   the same: a 2px bar on the left edge sat inside the border and read as a
-   second, broken edge. */
-.youtnote-plugin__notes-list.is-card .youtnote-plugin__note-card.youtnote-plugin__active-note {
-    border-color: var(--interactive-accent);
-}
-
-.youtnote-plugin__notes-list.is-card .youtnote-plugin__note-card.youtnote-plugin__playing-note::before {
-    content: none;
-}
-
-.youtnote-plugin__notes-list.is-card .youtnote-plugin__note-card.youtnote-plugin__playing-note {
-    border-color: var(--interactive-accent);
-}
-
-/* Being edited, the card's frame steps back. The accent border marks where the
-   click will land, which is worth seeing on a card at rest — but while the note
-   is open in the editor the editor's own frame already says where the typing
-   goes, and two accent outlines one inside the other fight for the eye. */
+/* Editing keeps the card's ordinary frame — the editor's own box already says
+   where the typing goes. Stated here so a theme that colours the editing state
+   cannot give it a second outline. */
 .youtnote-plugin__notes-list.is-card .youtnote-plugin__note-card.is-editing {
     border-color: var(--background-modifier-border);
-}
-
-.youtnote-plugin__notes-list.is-card .youtnote-plugin__note-card.is-editing.youtnote-plugin__playing-note {
-    border-color: var(--background-modifier-border-hover, var(--background-modifier-border));
 }
 
 /* General note (timestamp-less, pinned to top): a tinted banner, as on main. */
@@ -2819,6 +2687,15 @@ button.youtnote-plugin__add-btn {
     font-size: var(--font-text-size);
     font-weight: 600;
     color: var(--text-normal);
+}
+
+/* On a card the blank space after the timestamp is what folds the note. A
+   faint hover tint is the only sign of that — no border, no arrow, no state
+   colour — so the pointer still says "this line is clickable" without adding
+   another frame to the list. The buttons and the timestamp keep their own
+   hover looks; this tint is for the empty part of the line. */
+.youtnote-plugin__notes-list.is-card .youtnote-plugin__note-card:not(.is-editing) > .youtnote-plugin__note-header:hover {
+    background-color: var(--background-modifier-hover);
 }
 
 /* The timestamp is the same pill as in the list, one step smaller and inside
@@ -2891,6 +2768,12 @@ button.youtnote-plugin__add-btn {
     padding: var(--size-4-3) var(--size-4-2);
     border-radius: var(--radius-m);
     background-color: var(--background-primary);
+    /* The whole panel is a reading surface, including the blank padding the
+       words sit on: a text cursor throughout says "drag to select" instead of
+       the card's link pointer, which promised a click that never happens. */
+    cursor: text;
+    user-select: text;
+    -webkit-user-select: text;
 }
 
 /* A general note is a tinted banner: it keeps the 20px side margins that make
@@ -2906,6 +2789,9 @@ button.youtnote-plugin__add-btn {
     padding: 0;
     border-radius: 0;
     background-color: transparent;
+    /* A card's body is a reading surface, not a button: the whole text area
+       carries a text cursor so selecting a word is the obvious gesture. */
+    cursor: text;
 }
 
 /* A card's folded text keeps the roomier leading of the panel; the list
