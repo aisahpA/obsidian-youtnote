@@ -209,6 +209,8 @@ export interface Video {
     title?: string;
     thumbnail?: string;
     durationSec?: number;
+    /** Runtime flag: public video whose owner disabled iframe embedding (oEmbed returns 401). */
+    embedDisabled?: boolean;
     pinned?: boolean;
     transcript?: TranscriptEntry[];
 }

@@ -543,6 +543,7 @@ to avoid conflicts with other plugins */
     color: var(--text-normal);
     cursor: var(--cursor-link);
     font-size: var(--font-ui-medium);
+    text-decoration: none;
 }
 
 .youtnote-plugin__player-activate-btn:hover {
@@ -561,6 +562,12 @@ to avoid conflicts with other plugins */
     text-overflow: ellipsis;
     white-space: nowrap;
     font-size: var(--font-ui-small);
+}
+
+.youtnote-plugin__player-placeholder-note {
+    max-width: 32em;
+    font-size: var(--font-ui-smaller);
+    color: var(--text-muted);
 }
 
 

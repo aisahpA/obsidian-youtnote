@@ -1,4 +1,4 @@
-import { Plugin, TFile, TFolder, ViewState, WorkspaceLeaf, addIcon, MarkdownView, requestUrl } from 'obsidian';
+import { Plugin, TFile, TFolder, ViewState, WorkspaceLeaf, addIcon, MarkdownView } from 'obsidian';
 import type { Notice } from 'obsidian';
 import { YoutnoteSettingTab, mergePluginSettings } from './settings';
 import { YoutnoteView, VIEW_TYPE } from './view';
@@ -29,6 +29,7 @@ import { hasYoutnoteFrontmatter, extractYouTubeId, formatSecondsToDisplay, compa
 import { getMarkdownEditorClass } from './markdownEditor';
 import { validateYoutnoteUriParams, isDebounced, getUnsupportedParams, ParsedYoutnoteUriParams } from './uri-scheme';
 import { showYoutnoteNotice } from './notices';
+import { fetchVideoMetadata as fetchVideoInfo, type FetchedVideoMetadata } from './videoMetadata';
 import { getAIErrorPresentation } from './ai/errorPresentation';
 import './styles.css';
 
@@ -851,35 +852,11 @@ export default class YoutnotePlugin extends Plugin {
     // ─── URI scheme: reusable methods ───────────────────────────────────────
 
     /**
-     * Fetch video metadata via YouTube's oEmbed endpoint.
-     * Returns a Video object (without an ID — caller assigns one) or throws on failure.
-     * Wrapped in a 10-second timeout to avoid hanging.
+     * Fetch video metadata (oEmbed, with a watch-page fallback for videos whose
+     * owner disabled embedding). Throws when the video is unavailable.
      */
-    async fetchVideoMetadata(normalizedUrl: string): Promise<{ title: string; thumbnail: string; durationSec: number }> {
-        const oembedUrl = `https://www.youtube.com/oembed?url=${encodeURIComponent(normalizedUrl)}&format=json`;
-
-        const timeoutPromise = new Promise<never>((_, reject) => {
-            window.setTimeout(() => reject(new Error('oEmbed request timed out')), 10000);
-        });
-
-        const response = await Promise.race([
-            requestUrl({ url: oembedUrl }),
-            timeoutPromise,
-        ]);
-
-        if (response.status !== 200) {
-            throw new Error('Video not found or unavailable');
-        }
-
-        interface OEmbedData { title?: string; thumbnail_url?: string; }
-        const data = response.json as OEmbedData;
-        const ytId = extractYouTubeId(normalizedUrl);
-
-        return {
-            title: data.title || `YouTube Video (${ytId ?? ''})`,
-            thumbnail: data.thumbnail_url || `https://img.youtube.com/vi/${ytId ?? ''}/default.jpg`,
-            durationSec: 0,
-        };
+    async fetchVideoMetadata(normalizedUrl: string): Promise<FetchedVideoMetadata> {
+        return await fetchVideoInfo(normalizedUrl);
     }
 
     /**
@@ -927,7 +904,7 @@ export default class YoutnotePlugin extends Plugin {
      * Add a video to a YoutnoteView. If the video already exists (by YouTube ID),
      * select it and return the existing video.
      */
-    addVideoToView(view: YoutnoteView, normalizedUrl: string, metadata: { title: string; thumbnail: string; durationSec: number }): Video | null {
+    addVideoToView(view: YoutnoteView, normalizedUrl: string, metadata: { title: string; thumbnail: string; durationSec: number; embedDisabled?: boolean }): Video | null {
         if (!view.isWritable()) {
             showYoutnoteNotice(READ_ONLY_FILE_MESSAGE, { severity: 'error' });
             return null;
@@ -947,6 +924,7 @@ export default class YoutnotePlugin extends Plugin {
             title: metadata.title,
             thumbnail: metadata.thumbnail,
             durationSec: metadata.durationSec,
+            ...(metadata.embedDisabled ? { embedDisabled: true } : {}),
         };
 
         view.handleUpdateVideos([...view.videos, newVideo]);

@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import classNames from 'classnames';
-import { requestUrl, setIcon, Platform } from 'obsidian';
+import { setIcon, Platform } from 'obsidian';
 import Sortable, { SortableEvent } from 'sortablejs';
 import { YouTubeIframeAdapter } from '../PlayerAdapter';
 import { DEFAULT_IOS_SHELL_URL, VIDEO_LOAD_TIMEOUT_MS } from '../constants';
@@ -17,6 +17,7 @@ import { AlertModal, AIGenerationModal, ConfirmModal, MISSING_AI_API_KEY_MESSAGE
 import { PasteTranscriptModal } from './PasteTranscriptModal';
 import { getAINoteGenerationSetupError } from '../ai/registry';
 import { showYoutnoteNotice } from '../notices';
+import { fetchVideoMetadata } from '../videoMetadata';
 import { YoutubePluginViewProps } from '../types';
 import {
     findActiveCaptionIndex
@@ -37,6 +38,15 @@ import {
 // up to ~10s of shell probe/mount. Keep the alert behind both so a slow load
 // does not report a false failure.
 const PLAYER_LOAD_ALERT_TIMEOUT_MS = VIDEO_LOAD_TIMEOUT_MS + 15_000;
+
+/** External YouTube link for embedding-blocked videos (matches export format). */
+function buildExternalVideoUrl(url: string, timestampSec?: number): string {
+    const ytId = extractYouTubeId(url);
+    if (!ytId) return url;
+    return timestampSec !== undefined && timestampSec >= 0
+        ? `https://youtu.be/${ytId}?t=${Math.floor(timestampSec)}`
+        : `https://youtu.be/${ytId}`;
+}
 
 function useTranscriptFloatingButton(icon: string) {
     const pointerStartedRef = useRef(false);
@@ -560,7 +570,7 @@ export const YoutubePluginView: React.FC<YoutubePluginViewProps> = ({
     
     // Video embedding blocked message
     const EMBEDDING_BLOCKED_TITLE = 'Video cannot be played in Obsidian'
-    const EMBEDDING_BLOCKED_MESSAGE = 'This video has embedding disabled by its creator and cannot be played within Obsidian. You can still add notes with manually added timestamps, but you\'ll need to watch the video on YouTube directly.'
+    const EMBEDDING_BLOCKED_MESSAGE = 'This video has embedding disabled by its creator and cannot be played within Obsidian. Clicking a timestamp opens YouTube at that moment; you can still add notes with manually added timestamps.'
 
     // A different video has a different list. Open rows stay, because a note
     // keeps its id across videos and comes back open when its video does.
@@ -811,9 +821,12 @@ export const YoutubePluginView: React.FC<YoutubePluginViewProps> = ({
         adapterIframeRef.current = currentIframe;
 
         const ytId = extractYouTubeId(currentActiveVideo.url);
-        if (!ytId) {
+        if (!ytId || currentActiveVideo.embedDisabled) {
+            // Embedding-blocked videos never get an iframe or an adapter.
+            cleanupActiveAdapter();
             pendingPlayerActionRef.current = null;
             setIsPlayerReady(true);
+            setHasPlaybackProgress(false);
             return cleanupPlayerEffect;
         }
 
@@ -1053,6 +1066,11 @@ export const YoutubePluginView: React.FC<YoutubePluginViewProps> = ({
         selection: 'note' | 'caption',
         keepPlaying = false,
     ) => {
+        const currentActiveVideo = videosRef.current.find(v => v.id === activeVideoId);
+        if (currentActiveVideo?.embedDisabled) {
+            window.open(buildExternalVideoUrl(currentActiveVideo.url, timestampSec), '_blank', 'noopener');
+            return;
+        }
         const adapter = playerAdapterRef.current;
         if (!playerActivatedRef.current || !adapter || !adapter.isReady()) {
             if (!activeVideoId) return;
@@ -1310,26 +1328,18 @@ export const YoutubePluginView: React.FC<YoutubePluginViewProps> = ({
 
         setIsFetchingMetadata(true);
         try {
-            // Fetch metadata using YouTube's oEmbed endpoint (no API key required)
-            // This also validates that the video exists
-            const oembedUrl = `https://www.youtube.com/oembed?url=${encodeURIComponent(normalizedUrl)}&format=json`;
-            const response = await requestUrl({ url: oembedUrl });
-            
-            if (response.status !== 200) {
-                throw new Error("Video not found or unavailable");
-            }
-
-            interface OEmbedData { title?: string; thumbnail_url?: string; }
-            const data = response.json as OEmbedData;
+            // oEmbed validates existence for embeddable videos; public videos
+            // with embedding disabled return 401 and fall back to the watch page.
+            const metadata = await fetchVideoMetadata(normalizedUrl);
             if (!guard()) return;
 
-            const ytId = extractYouTubeId(normalizedUrl);
             const newVideo: Video = {
                 id: crypto.randomUUID() as VideoId,
                 url: normalizedUrl,
-                title: data.title || `YouTube Video (${ytId ?? ''})`,
-                thumbnail: data.thumbnail_url || `https://img.youtube.com/vi/${ytId ?? ''}/default.jpg`,
-                durationSec: 0 // oEmbed doesn't provide duration, we'd need YouTube Data API for that
+                title: metadata.title,
+                thumbnail: metadata.thumbnail,
+                durationSec: metadata.durationSec,
+                ...(metadata.embedDisabled ? { embedDisabled: true } : {}),
             };
             onUpdateVideos([...videos, newVideo]);
             setNewVideoUrl('');
@@ -2356,14 +2366,14 @@ export const YoutubePluginView: React.FC<YoutubePluginViewProps> = ({
             <div className={classNames('youtnote-plugin__player-container', {
                 // Only the player box reflects the load; the notes pane stays
                 // fully interactive while the video buffer fills.
-                'youtnote-plugin__player-container--loading': isPlayerActivated && !isPlayerReady && !hasPlaybackProgress,
+                'youtnote-plugin__player-container--loading': isPlayerActivated && !isPlayerReady && !hasPlaybackProgress && !activeVideo?.embedDisabled,
             })}>
             <iframe
                 ref={iframeRef}
                 className={classNames('youtnote-plugin__iframe', {
                     // Nothing is loaded while the view is just showing notes:
                     // the iframe keeps no src and stays out of sight.
-                    'youtnote-plugin__iframe-hidden': !activeVideo || !isPlayerActivated,
+                    'youtnote-plugin__iframe-hidden': !activeVideo || !isPlayerActivated || activeVideo.embedDisabled,
                 })}
                 allow="autoplay; encrypted-media; fullscreen"
                 referrerPolicy="strict-origin-when-cross-origin"
@@ -2373,7 +2383,33 @@ export const YoutubePluginView: React.FC<YoutubePluginViewProps> = ({
                     {videos.length === 0 ? "Add a video to get started" : "Select a video"}
                 </div>
             )}
-            {activeVideo && !isPlayerActivated && (
+            {activeVideo?.embedDisabled && (
+                <div className="youtnote-plugin__player-placeholder youtnote-plugin__player-placeholder--embed-disabled">
+                    <a
+                        className="youtnote-plugin__player-activate-btn"
+                        href={buildExternalVideoUrl(activeVideo.url)}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                    >
+                        <span
+                            ref={(el) => {
+                                if (el) {
+                                    el.empty();
+                                    setIcon(el, 'external-link');
+                                }
+                            }}
+                        />
+                        <span className="youtnote-plugin__player-activate-label">Watch on YouTube</span>
+                    </a>
+                    {activeVideo.title && (
+                        <div className="youtnote-plugin__player-placeholder-title">{activeVideo.title}</div>
+                    )}
+                    <div className="youtnote-plugin__player-placeholder-note">
+                        Embedding is disabled by the video owner. Click a timestamp to open YouTube at that moment.
+                    </div>
+                </div>
+            )}
+            {activeVideo && !activeVideo.embedDisabled && !isPlayerActivated && (
                 <div className="youtnote-plugin__player-placeholder">
                     <button
                         type="button"
@@ -2396,7 +2432,7 @@ export const YoutubePluginView: React.FC<YoutubePluginViewProps> = ({
                     )}
                 </div>
             )}
-            {activeVideo && isPlayerActivated && !isPlayerReady && !hasPlaybackProgress && (
+            {activeVideo && !activeVideo.embedDisabled && isPlayerActivated && !isPlayerReady && !hasPlaybackProgress && (
                 <div className="youtnote-plugin__loading-container">
                     <div className="youtnote-plugin__dot-pulse"></div>
                     <div className="youtnote-plugin__loading-text">Loading video player...</div>

@@ -1425,3 +1425,73 @@ describe('lazy player activation', () => {
         mounted.unmount();
     });
 });
+
+describe('embedding-blocked videos', () => {
+    it('adds a public embedding-blocked video via watch-page fallback', async () => {
+        const { requestUrl } = await import('obsidian');
+        const watchHtml = `<html><script>var ytInitialPlayerResponse = ${JSON.stringify({
+            videoDetails: { videoId: YT_C, title: 'Blocked but public', lengthSeconds: '4361' },
+            playabilityStatus: { status: 'OK', playableInEmbed: false },
+        })};</script></html>`;
+        vi.mocked(requestUrl)
+            .mockResolvedValueOnce({ status: 401 } as never)
+            .mockResolvedValueOnce({ status: 200, text: watchHtml } as never);
+        const mounted = mount(makeProps());
+        const input = findByClass(lastTree, 'youtnote-plugin__add-video-input');
+        const url = `https://www.youtube.com/watch?v=${YT_C}`;
+        fireHandler(input, 'oninput', { target: { value: url } });
+        fireHandler(input, 'onInput', { target: { value: url } });
+        fireHandler(input, 'onChange', { target: { value: url } });
+        mounted.rerender({});
+        const form = findByClass(lastTree, 'youtnote-plugin__add-video-form');
+        fireHandler(form, 'onSubmit', { preventDefault: () => {} });
+        await tick(20);
+
+        const updated = (mounted.props.onUpdateVideos as ReturnType<typeof vi.fn>).mock.calls[0][0] as Video[];
+        expect(updated.find(v => v.url === url)).toMatchObject({
+            title: 'Blocked but public',
+            durationSec: 4361,
+            embedDisabled: true,
+        });
+        expect(MockAlertModal.opens).toBe(0);
+        mounted.unmount();
+    });
+
+    it('shows an external-link placeholder without building an adapter', async () => {
+        const blocked: Video = { ...makeVideo(VID_C, YT_C), title: 'Blocked', embedDisabled: true };
+        const mounted = mount(makeProps({ videos: [blocked], activeVideoId: VID_C }));
+        expect(findByClass(lastTree, 'youtnote-plugin__player-placeholder--embed-disabled')).not.toBeNull();
+        const link = findByClass(lastTree, 'youtnote-plugin__player-activate-btn');
+        expect(link?.type).toBe('a');
+        expect(link?.props?.href).toBe(`https://youtu.be/${YT_C}`);
+        expect(FakeAdapter.instances).toHaveLength(0);
+        mounted.unmount();
+    });
+
+    it('opens YouTube at the timestamp instead of seeking an iframe', async () => {
+        const openSpy = vi.fn();
+        (window as unknown as { open: unknown }).open = openSpy;
+        const blocked: Video = { ...makeVideo(VID_C, YT_C), embedDisabled: true };
+        const note: Note = {
+            id: 'n-blocked' as NoteId,
+            videoId: VID_C,
+            timestampSec: 125,
+            bodyMarkdown: 'x',
+            createdAt: '2024-01-01T00:00:00.000Z',
+            updatedAt: '2024-01-01T00:00:00.000Z',
+        };
+        const mounted = mount(makeProps({ videos: [blocked], notes: [note], activeVideoId: VID_C }));
+        let onSeek: ((id: NoteId, ts: number) => void) | undefined;
+        walkVNodes(lastTree, vnode => {
+            if (onSeek || vnode.type !== MockNoteListItem) return;
+            const props = vnode.props as { onSeek?: (id: NoteId, ts: number) => void } | undefined;
+            if (typeof props?.onSeek === 'function') onSeek = props.onSeek;
+        });
+        expect(onSeek).toBeDefined();
+        onSeek!(note.id, 125);
+        await tick();
+        expect(openSpy).toHaveBeenCalledWith(`https://youtu.be/${YT_C}?t=125`, '_blank', 'noopener');
+        expect(FakeAdapter.instances).toHaveLength(0);
+        mounted.unmount();
+    });
+});
