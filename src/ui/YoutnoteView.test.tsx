@@ -1620,9 +1620,15 @@ describe('revealing a just-added note after editing (pinned player)', () => {
      * 150px (100px header + 50px of player), the new card starts 300px down
      * the content, so scrolling to it means 300 - 150 - 8 = 142px of scrollTop.
      */
-    function attachContainer(tree: unknown, opts: { cardTop?: number; existingNoteId?: string } = {}) {
+    function attachContainer(tree: unknown, opts: {
+        cardTop?: number;
+        existingNoteId?: string;
+        pinned?: boolean;
+        searchBandBottom?: number;
+    } = {}) {
         const [containerEl] = collectByClass(tree, CONTAINER);
         expect(containerEl).toBeDefined();
+        const pinned = opts.pinned ?? true;
         const bareRow = {
             dataset: { noteId: opts.existingNoteId ?? 'missing' },
             getBoundingClientRect: () => ({ top: 200, bottom: 260, height: 60 }),
@@ -1631,8 +1637,13 @@ describe('revealing a just-added note after editing (pinned player)', () => {
             // Page coordinates, like a sticky element: it does not move with
             // the scroll.
             getBoundingClientRect: () => ({ top: 0, bottom: 150, height: 150 }),
-            style: { position: 'sticky' } as unknown as CSSStyleDeclaration,
+            style: { position: pinned ? 'sticky' : 'static' } as unknown as CSSStyleDeclaration,
             parentElement: null as unknown as HTMLElement,
+        };
+        const searchBandBottom = opts.searchBandBottom ?? 60;
+        const searchBand = {
+            getBoundingClientRect: () => ({ top: 0, bottom: searchBandBottom, height: searchBandBottom }),
+            style: { position: 'sticky' } as unknown as CSSStyleDeclaration,
         };
         // The outward walk from the player container: the player itself is not
         // sticky, its card is (the layout that moved the tools row into it).
@@ -1649,6 +1660,7 @@ describe('revealing a just-added note after editing (pinned player)', () => {
             querySelector: (selector: string) => {
                 if (selector === '.youtnote-plugin__notes-list') return list;
                 if (selector === '.youtnote-plugin__player-container') return player;
+                if (selector === '.youtnote-plugin__note-tool-row-band') return pinned ? null : searchBand;
                 // The view generates ids, so any note-id lookup is the new row.
                 if (selector.includes('data-note-id=')) {
                     return {
@@ -1778,21 +1790,21 @@ describe('revealing a just-added note after editing (pinned player)', () => {
         expect(container.scrollTop).toBe(100);
     });
 
-    it('keeps the old restore behaviour on an unpinned phone', () => {
+    it('reveals the new note on an unpinned phone, clear of the sticky search row', () => {
         Platform.isMobile = true;
         const { props } = makeProps({ notes: [], settings: { pinOnPhone: false } });
-        attachContainer(renderView(props));
+        attachContainer(renderView(props), { pinned: false });
 
         const onClick = findAddButton(renderView(props)).props!.onClick as () => void;
         props.onUpdateNotes.mockImplementation((next: Note[]) => {
             (props as { notes: Note[] }).notes = next;
         });
         onClick();
-        const container = attachContainer(renderView(props));
+        const container = attachContainer(renderView(props), { pinned: false, searchBandBottom: 60 });
         (findNoteItems(renderView(props))[0].props!.onCancelEdit as () => void)();
         flushFrames();
-        // No reveal: the card was never anchored, so the saved scroll wins.
-        expect(container.scrollTop).toBe(50);
+        // Card top in content - sticky search row bottom - gap, not the old scroll.
+        expect(container.scrollTop).toBe(300 - 60 - NOTE_REVEAL_GAP);
     });
 
     it('keeps the old restore behaviour on desktop', () => {
@@ -1807,6 +1819,93 @@ describe('revealing a just-added note after editing (pinned player)', () => {
         const container = attachContainer(renderView(props));
         flushFrames();
         expect(container.scrollTop).toBe(50);
+    });
+
+    function findNoteRowRef(tree: unknown, noteId: string): ((el: unknown) => void) | undefined {
+        const walk = (node: unknown): ((el: unknown) => void) | undefined => {
+            if (Array.isArray(node)) {
+                for (const child of node) {
+                    const hit = walk(child);
+                    if (hit) return hit;
+                }
+                return undefined;
+            }
+            if (!node || typeof node !== 'object') return undefined;
+            const vnode = node as VNodeLike;
+            if (vnode.props?.['data-note-id'] === noteId && typeof vnode.ref === 'function') {
+                return vnode.ref as (el: unknown) => void;
+            }
+            return walk(vnode.props?.children);
+        };
+        return walk(tree);
+    }
+
+    it('re-arms the reveal after a manual timestamp re-sorts the note', () => {
+        Platform.isMobile = true;
+        const { props } = makeProps({ notes: [], settings: { pinOnPhone: false } });
+        attachContainer(renderView(props), { pinned: false });
+
+        let addedId: Note['id'] | undefined;
+        props.onUpdateNotes.mockImplementation((next: Note[]) => {
+            (props as { notes: Note[] }).notes = next;
+            addedId = next[0]?.id;
+        });
+        (findAddButton(renderView(props)).props!.onClick as () => void)();
+        expect(addedId).toBeDefined();
+        const noteId = addedId!;
+
+        // The first mount consumes newlyCreatedNoteId, as the real DOM ref does.
+        let tree = renderView(props);
+        const firstRef = findNoteRowRef(tree, noteId);
+        expect(firstRef).toBeDefined();
+        firstRef!({});
+        expect(testHooksValues()[13]).toBeNull();
+
+        // Confirm a timestamp: the note moves to its sorted position and the
+        // body editor opens with a fresh reveal.
+        const [row] = findNoteItems(tree);
+        (row.props!.onTimestampChange as (value: string) => void)('120');
+        (row.props!.onSaveTimestampEdit as (id: Note['id']) => void)(noteId);
+        tree = renderView(props);
+        expect(testHooksValues()[13]).toBe(noteId);
+        expect(findNoteItems(tree).some(item => item.props!.isEditing === true)).toBe(true);
+        expect(findNoteRowRef(tree, noteId)).toBeDefined();
+    });
+
+    it('scrolls the notes list itself when a note is created on desktop', () => {
+        Platform.isMobile = false;
+        const { props } = makeProps({ notes: [], settings: { pinOnPhone: true } });
+        const [containerEl] = collectByClass(renderView(props), CONTAINER);
+        const list = {
+            scrollTop: 100,
+            scrollHeight: 2000,
+            clientHeight: 600,
+            getBoundingClientRect: () => ({ top: 196, bottom: 796, height: 600 }),
+        };
+        (containerEl.ref as { current: unknown }).current = {
+            scrollTop: 0,
+            getBoundingClientRect: () => ({ top: 0, bottom: 800, height: 800 }),
+            querySelector: (selector: string) => {
+                if (selector === '.youtnote-plugin__notes-list') return list;
+                if (selector === '.youtnote-plugin__player-container') return null;
+                if (selector.includes('data-note-id=')) {
+                    return { getBoundingClientRect: () => ({ top: 1000, bottom: 1060, height: 60 }) };
+                }
+                return null;
+            },
+        };
+
+        let addedId: string | undefined;
+        props.onUpdateNotes.mockImplementation((next: Note[]) => {
+            (props as { notes: Note[] }).notes = next;
+            addedId = next[0]?.id;
+        });
+        (findAddButton(renderView(props)).props!.onClick as () => void)();
+        const ref = findNoteRowRef(renderView(props), addedId!);
+        expect(ref).toBeDefined();
+        ref!({});
+        // card offset in list (1000 - 196 + 100) - gap
+        expect(list.scrollTop).toBe(1000 - 196 + 100 - NOTE_REVEAL_GAP);
     });
 });
 

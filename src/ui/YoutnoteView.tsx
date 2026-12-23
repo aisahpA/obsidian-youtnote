@@ -91,18 +91,30 @@ function useTranscriptFloatingButton(icon: string) {
  * Measuring the player container in the second case stops ~60px short of the
  * real edge and the row lands behind the pinned card, so measure the outermost
  * sticky ancestor of the player instead of assuming which one moved.
+ *
+ * On an unpinned phone the player scrolls away and the search row sticks in
+ * its place; include that too so a revealed note is not hidden under it.
  */
 function getStickyStripBottom(scope: HTMLElement): number | null {
     // No layout environment (unit tests call this path with plain objects).
     if (typeof window === 'undefined') return null;
+    let bottom: number | null = null;
+    const consider = (el: HTMLElement | null | undefined) => {
+        if (!el) return;
+        if (window.getComputedStyle(el).position === 'sticky') {
+            const edge = Math.max(0, el.getBoundingClientRect().bottom);
+            bottom = bottom === null ? edge : Math.max(bottom, edge);
+        }
+    };
     const player = scope.querySelector<HTMLElement>('.youtnote-plugin__player-container');
-    if (!player) return null;
-    let strip: HTMLElement | null = null;
-    for (let el: HTMLElement | null = player; el && el !== scope.parentElement; el = el.parentElement) {
-        if (window.getComputedStyle(el).position === 'sticky') strip = el;
-        if (el === scope) break;
+    if (player) {
+        for (let el: HTMLElement | null = player; el && el !== scope.parentElement; el = el.parentElement) {
+            consider(el);
+            if (el === scope) break;
+        }
     }
-    return strip ? Math.max(0, strip.getBoundingClientRect().bottom) : null;
+    consider(scope.querySelector<HTMLElement>('.youtnote-plugin__note-tool-row-band'));
+    return bottom;
 }
 
 /** Breathing room between the pinned player and the row revealed under it. */
@@ -400,23 +412,25 @@ export const YoutubePluginView: React.FC<YoutubePluginViewProps> = ({
      */
     const pendingTimestampNoteRef = useRef<NoteId | null>(null);
     /**
-     * Scrolls the page so a note sits right under the pinned player. The row is
-     * measured from the strip's bottom, not the viewport top, because the
-     * sticky card can be "visible" and still be half hidden behind it.
+     * Scrolls the pane that actually scrolls so a note sits right under the
+     * pinned strip (or under the top of the list on desktop). The row is
+     * measured from the obstruction's bottom, not the viewport top, because a
+     * sticky player or search bar can be "visible" while hiding the row.
      */
-    const scrollNoteUnderStrip = useCallback((noteId: NoteId) => {
-        const container = containerRef.current;
-        if (!container) return;
-        const list = container.querySelector<HTMLElement>('.youtnote-plugin__notes-list');
-        const scroller = list && list.scrollHeight > list.clientHeight + 1 ? list : container;
+    const revealNoteInList = useCallback((noteId: NoteId) => {
         const apply = () => {
-            const live = containerRef.current;
-            if (!live) return;
-            const card = live.querySelector<HTMLElement>(`[data-note-id="${noteId}"]`);
+            const container = containerRef.current;
+            if (!container) return;
+            const card = container.querySelector<HTMLElement>(`[data-note-id="${noteId}"]`);
             if (!card) return;
-            const stripBottom = getStickyStripBottom(live);
-            const origin = stripBottom ?? live.getBoundingClientRect().top;
-            const target = card.getBoundingClientRect().top + live.scrollTop - origin - NOTE_REVEAL_GAP;
+            const list = container.querySelector<HTMLElement>('.youtnote-plugin__notes-list');
+            // Desktop: the list itself scrolls. Phone: the page scrolls.
+            const scroller = list && list.scrollHeight > list.clientHeight + 1 ? list : container;
+            const scrollerTop = scroller.getBoundingClientRect().top;
+            const stripBottom = getStickyStripBottom(container);
+            const origin = stripBottom ?? scrollerTop;
+            const cardOffset = card.getBoundingClientRect().top - scrollerTop + scroller.scrollTop;
+            const target = cardOffset - (origin - scrollerTop) - NOTE_REVEAL_GAP;
             scroller.scrollTop = Math.max(0, target);
         };
         // First pass once the editing layout is gone, a second one after the
@@ -437,7 +451,7 @@ export const YoutubePluginView: React.FC<YoutubePluginViewProps> = ({
         if (!Platform.isMobile || (!saved && !revealAfterEdit)) return;
         // A note added from the add button wins over "put me back where I was".
         if (revealAfterEdit) {
-            scrollNoteUnderStrip(revealAfterEdit);
+            revealNoteInList(revealAfterEdit);
             return;
         }
         if (!saved) return;
@@ -484,7 +498,7 @@ export const YoutubePluginView: React.FC<YoutubePluginViewProps> = ({
                 });
             });
         });
-    }, [scrollNoteUnderStrip]);
+    }, [revealNoteInList]);
     const transcriptHeaderRef = useRef<HTMLDivElement>(null);
     const transcriptScrollTopButton = useTranscriptFloatingButton('chevron-up');
     const [showTranscriptScrollTop, setShowTranscriptScrollTop] = useState(false);
@@ -1190,9 +1204,23 @@ export const YoutubePluginView: React.FC<YoutubePluginViewProps> = ({
                 offset: firstVisible.getBoundingClientRect().top - origin,
             }
             : null;
+        revealAfterEditRef.current = null;
         setAddedNoteId(null);
         setEditingNoteId(noteId);
         setEditNoteBody(body);
+    };
+
+    /**
+     * Shared tail of both add flows: once the timestamp is known — from the
+     * playhead or from the timestamp input — the body editor and the reveal
+     * follow the same path. Setting `newlyCreatedNoteId` here re-triggers the
+     * row's reveal after a timestamp edit has re-sorted the list.
+     */
+    const openNewNoteBody = (noteId: NoteId) => {
+        setNewlyCreatedNoteId(noteId);
+        setAddedNoteId(noteId);
+        setEditingNoteId(noteId);
+        setEditNoteBody('');
     };
 
     const handleAddNote = async () => {
@@ -1230,10 +1258,10 @@ export const YoutubePluginView: React.FC<YoutubePluginViewProps> = ({
         // Mark as newly created for scroll into view
         setNewlyCreatedNoteId(newNoteId);
 
-        // With the player pinned the editor's card is sticky, so it can sit in
-        // the viewport while its top half is behind the player; leaving the
-        // editor is where the list actually goes to the new note.
-        if (isPinnedLayout) revealAfterEditRef.current = newNoteId;
+        // Editing collapses the list on a phone, so leaving the editor is
+        // where the list has to return to the new note's real position — on
+        // both pinned and unpinned layouts.
+        if (isMobile) revealAfterEditRef.current = newNoteId;
 
         if (!playerAdapter || !playerAdapter.isReady() || playerAdapter.isShellMode()) {
             // No playhead is available yet: either the player has not been
@@ -1241,7 +1269,7 @@ export const YoutubePluginView: React.FC<YoutubePluginViewProps> = ({
             // no network), or the iOS shell cannot report its position. Stop
             // at the timestamp input right away instead of silently recording
             // 0s; Enter skips it, saving confirms it, and the body editor
-            // follows.
+            // follows through `openNewNoteBody`.
             setEditingNoteId(null);
             setEditNoteBody('');
             setTimestampError(null);
@@ -1252,9 +1280,7 @@ export const YoutubePluginView: React.FC<YoutubePluginViewProps> = ({
             return;
         }
 
-        setAddedNoteId(newNoteId);
-        setEditingNoteId(newNoteId);
-        setEditNoteBody('');
+        openNewNoteBody(newNoteId);
     };
 
     const handleAddGeneralNote = () => {
@@ -1279,13 +1305,8 @@ export const YoutubePluginView: React.FC<YoutubePluginViewProps> = ({
         // Clear search so the new note is visible
         setSearchQuery('');
 
-        // Mark as newly created for scroll into view
-        setNewlyCreatedNoteId(newNoteId);
-
-        if (isPinnedLayout) revealAfterEditRef.current = newNoteId;
-        setAddedNoteId(newNoteId);
-        setEditingNoteId(newNoteId);
-        setEditNoteBody('');
+        if (isMobile) revealAfterEditRef.current = newNoteId;
+        openNewNoteBody(newNoteId);
     };
 
     const handleAddVideoSubmit = async (e: React.SubmitEvent<HTMLFormElement>) => {
@@ -1414,8 +1435,7 @@ export const YoutubePluginView: React.FC<YoutubePluginViewProps> = ({
     const continueToBodyAfterTimestamp = (noteId: NoteId) => {
         if (pendingTimestampNoteRef.current !== noteId) return;
         pendingTimestampNoteRef.current = null;
-        setEditingNoteId(noteId);
-        setEditNoteBody('');
+        openNewNoteBody(noteId);
     };
 
     const saveTimestampEdit = async (noteId: NoteId) => {
@@ -2701,15 +2721,13 @@ export const YoutubePluginView: React.FC<YoutubePluginViewProps> = ({
                             data-note-id={note.id}
                             ref={note.id === newlyCreatedNoteId ? (el: HTMLDivElement | null) => {
                                 if (!el) return;
-                                // Scroll the pane that actually scrolls — on a
-                                // phone the list itself is `overflow: visible`, so
-                                // the container above it moves. `nearest` leaves
-                                // everything else alone: with `start`,
-                                // scrollIntoView drags the whole scroll chain, and
-                                // the new editor ended up below the fold instead of
-                                // in the space the keyboard leaves free.
-                                const pane = el.closest('.youtnote-plugin__notes-pane') ?? el.parentElement;
-                                pane?.scrollIntoView({ block: 'nearest' });
+                                // Scroll the box that actually scrolls — the
+                                // notes list on desktop, the plugin container on
+                                // a phone — so the row's top sits under whatever
+                                // is pinned. Scrolling the pane itself did
+                                // nothing on desktop, where the pane is clipped
+                                // and already fully inside the viewport.
+                                revealNoteInList(note.id);
                                 setNewlyCreatedNoteId(null);
                             } : undefined}
                         >
