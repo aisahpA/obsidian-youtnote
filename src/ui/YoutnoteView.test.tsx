@@ -1712,9 +1712,10 @@ describe('revealing a just-added note after editing (pinned player)', () => {
             null, null, null, null, null, null, null, null, false, null,
             { painted: true },
         );
-        // `expandedNoteIds` (slot 12) is read on every render, so it cannot be
-        // null.
+        // `expandedNoteIds` (slot 12) and `runtimeEmbedDisabledIds` (slot 25)
+        // are read on every render, so neither can be null.
         hooks.values[12] = new Set();
+        hooks.values[25] = new Set();
     });
 
     afterEach(() => {

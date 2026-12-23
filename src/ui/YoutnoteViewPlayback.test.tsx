@@ -1039,16 +1039,22 @@ function fireHandler(vnode: VNodeLike | null | undefined, name: string, event: u
 describe('autoplay on video select - failure and setting edge cases', () => {
     const AUTOPLAY_ON = () => makeSettings({ autoplayOnVideoSelect: true });
 
-    it('an embedding rejection alerts without duration mutation or autoplay', async () => {
+    it('an embedding rejection switches to the external-link placeholder without an alert or file mutation', async () => {
         const { mounted, adapter } = await mountWithAdapterLoaded(AUTOPLAY_ON());
         adapter.duration = 900;
         applySelection(mounted, VID_B, 'manual');
         await tick();
         adapter.rejectLoad(YT_B, new Error('150'));
         await tick();
-        expect(MockAlertModal.opens).toBe(1);
+        mounted.rerender({});
+        expect(MockAlertModal.opens).toBe(0);
         expect(mounted.props.onUpdateVideos).not.toHaveBeenCalled();
         expect(adapter.play).not.toHaveBeenCalled();
+        expect(adapter.destroyed).toBe(true);
+        expect(findByClass(lastTree, 'youtnote-plugin__player-placeholder--embed-disabled')).not.toBeNull();
+        const link = findByClass(lastTree, 'youtnote-plugin__player-activate-btn');
+        expect(link?.type).toBe('a');
+        expect(link?.props?.href).toBe(`https://youtu.be/${YT_B}`);
         mounted.unmount();
     });
 
@@ -1493,6 +1499,47 @@ describe('embedding-blocked videos', () => {
         await tick();
         expect(openSpy).toHaveBeenCalledWith(`https://youtu.be/${YT_C}?t=125`, '_blank', 'noopener');
         expect(FakeAdapter.instances).toHaveLength(0);
+        mounted.unmount();
+    });
+
+    it('detects a 150 error on file open and opens YouTube at the clicked timestamp', async () => {
+        const openSpy = vi.fn();
+        (window as unknown as { open: unknown }).open = openSpy;
+        const note: Note = {
+            id: 'n-runtime-blocked' as NoteId,
+            videoId: VID_B,
+            timestampSec: 125,
+            bodyMarkdown: 'x',
+            createdAt: '2024-01-01T00:00:00.000Z',
+            updatedAt: '2024-01-01T00:00:00.000Z',
+        };
+        const mounted = mount(makeProps({
+            notes: [note],
+            activeVideoId: VID_B,
+            settings: makeSettings({ loadVideoOnOpen: true }),
+        }));
+        const adapter = lastAdapter();
+        adapter.simulateError(150);
+        await tick();
+        mounted.rerender({});
+
+        expect(MockAlertModal.opens).toBe(0);
+        expect(mounted.props.onUpdateVideos).not.toHaveBeenCalled();
+        expect(adapter.destroyed).toBe(true);
+        const link = findByClass(lastTree, 'youtnote-plugin__player-activate-btn');
+        expect(link?.type).toBe('a');
+        expect(link?.props?.href).toBe(`https://youtu.be/${YT_B}`);
+
+        let onSeek: ((id: NoteId, ts: number) => void) | undefined;
+        walkVNodes(lastTree, vnode => {
+            if (onSeek || vnode.type !== MockNoteListItem) return;
+            const props = vnode.props as { onSeek?: (id: NoteId, ts: number) => void } | undefined;
+            if (typeof props?.onSeek === 'function') onSeek = props.onSeek;
+        });
+        expect(onSeek).toBeDefined();
+        onSeek!(note.id, 125);
+        await tick();
+        expect(openSpy).toHaveBeenCalledWith(`https://youtu.be/${YT_B}?t=125`, '_blank', 'noopener');
         mounted.unmount();
     });
 });

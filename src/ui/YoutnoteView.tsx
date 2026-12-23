@@ -539,6 +539,15 @@ export const YoutubePluginView: React.FC<YoutubePluginViewProps> = ({
     const [isPlayerActivated, setIsPlayerActivated] = useState(() => settings.loadVideoOnOpen);
     const playerActivatedRef = useRef(isPlayerActivated);
     playerActivatedRef.current = isPlayerActivated;
+    /**
+     * Videos whose iframe reported 101/150 (embedding disabled) while this
+     * view has been open. Older files predate the `embedDisabled` runtime flag,
+     * so the player discovers it on load. Switching them to the external-link
+     * placeholder without touching `videos` keeps the file format untouched.
+     */
+    const [runtimeEmbedDisabledIds, setRuntimeEmbedDisabledIds] = useState<Set<VideoId>>(() => new Set());
+    const isEmbedDisabled = (video: Video | undefined): boolean =>
+        Boolean(video && (video.embedDisabled || runtimeEmbedDisabledIds.has(video.id)));
     type PendingPlayerAction =
         | { kind: 'play'; videoId: VideoId }
         | {
@@ -582,10 +591,6 @@ export const YoutubePluginView: React.FC<YoutubePluginViewProps> = ({
         saveMobileFullscreen(app, next);
     }, [app, isMobileFullscreen]);
     
-    // Video embedding blocked message
-    const EMBEDDING_BLOCKED_TITLE = 'Video cannot be played in Obsidian'
-    const EMBEDDING_BLOCKED_MESSAGE = 'This video has embedding disabled by its creator and cannot be played within Obsidian. Clicking a timestamp opens YouTube at that moment; you can still add notes with manually added timestamps.'
-
     // A different video has a different list. Open rows stay, because a note
     // keeps its id across videos and comes back open when its video does.
     useEffect(() => {
@@ -835,9 +840,12 @@ export const YoutubePluginView: React.FC<YoutubePluginViewProps> = ({
         adapterIframeRef.current = currentIframe;
 
         const ytId = extractYouTubeId(currentActiveVideo.url);
-        if (!ytId || currentActiveVideo.embedDisabled) {
-            // Embedding-blocked videos never get an iframe or an adapter.
+        if (!ytId || isEmbedDisabled(currentActiveVideo)) {
+            // Embedding-blocked videos never get an iframe or an adapter. A
+            // video caught at runtime may have left a src on the iframe; clear
+            // it so the hidden YouTube error page stops loading.
             cleanupActiveAdapter();
+            currentIframe.removeAttribute?.('src');
             pendingPlayerActionRef.current = null;
             setIsPlayerReady(true);
             setHasPlaybackProgress(false);
@@ -868,16 +876,15 @@ export const YoutubePluginView: React.FC<YoutubePluginViewProps> = ({
         };
 
         let playerErrorShown = false;
-        const showPlayerError = (title: string, message: string) => {
+        const markEmbedDisabled = () => {
             if (playerErrorShown || !isLatestRequest()) return;
             playerErrorShown = true;
             pendingPlayerActionRef.current = null;
             clearPlayerTimeout();
-            new AlertModal(app, title, message).open();
+            const blockedVideoId = currentActiveVideo.id;
+            setRuntimeEmbedDisabledIds(prev =>
+                prev.has(blockedVideoId) ? prev : new Set(prev).add(blockedVideoId));
             setIsPlayerReady(true);
-        };
-        const showEmbeddingError = () => {
-            showPlayerError(EMBEDDING_BLOCKED_TITLE, EMBEDDING_BLOCKED_MESSAGE);
         };
         let authErrorSeen = false;
         const handleAuthError = () => {
@@ -915,7 +922,7 @@ export const YoutubePluginView: React.FC<YoutubePluginViewProps> = ({
                 }
                 const numericErrorCode = Number(errorMessage);
                 if (numericErrorCode === 101 || numericErrorCode === 150) {
-                    showEmbeddingError();
+                    markEmbedDisabled();
                     return;
                 }
                 console.warn('[YoutnoteView] Failed to load video in existing player', err);
@@ -954,7 +961,7 @@ export const YoutubePluginView: React.FC<YoutubePluginViewProps> = ({
                     }
                     const numericErrorCode = Number(errorMessage);
                     if (numericErrorCode === 101 || numericErrorCode === 150) {
-                        showEmbeddingError();
+                        markEmbedDisabled();
                     } else {
                         clearPlayerTimeout();
                         setIsPlayerReady(true);
@@ -964,7 +971,7 @@ export const YoutubePluginView: React.FC<YoutubePluginViewProps> = ({
                 if (errorCode === 'auth') {
                     handleAuthError();
                 } else if (errorCode === 101 || errorCode === 150) {
-                    showEmbeddingError();
+                    markEmbedDisabled();
                 }
             }, (() => {
                 // On iOS prefer the self-hosted controllable shell: it exposes a
@@ -985,7 +992,7 @@ export const YoutubePluginView: React.FC<YoutubePluginViewProps> = ({
         }
 
         return cleanupPlayerEffect;
-    }, [activeVideoId, activeVideoUrl, isPlayerActivated]);
+    }, [activeVideoId, activeVideoUrl, isPlayerActivated, runtimeEmbedDisabledIds]);
 
     useEffect(() => {
         const memory = playbackMemoryRef.current;
@@ -1081,7 +1088,7 @@ export const YoutubePluginView: React.FC<YoutubePluginViewProps> = ({
         keepPlaying = false,
     ) => {
         const currentActiveVideo = videosRef.current.find(v => v.id === activeVideoId);
-        if (currentActiveVideo?.embedDisabled) {
+        if (currentActiveVideo && isEmbedDisabled(currentActiveVideo)) {
             window.open(buildExternalVideoUrl(currentActiveVideo.url, timestampSec), '_blank', 'noopener');
             return;
         }
@@ -1104,7 +1111,7 @@ export const YoutubePluginView: React.FC<YoutubePluginViewProps> = ({
             return;
         }
         await seekToSelection(adapter, timestampSec, selection, settingsRef.current, keepPlaying);
-    }, [activeVideoId]);
+    }, [activeVideoId, runtimeEmbedDisabledIds]);
 
     const handleActivatePlayer = useCallback(() => {
         if (playerActivatedRef.current || !activeVideoId) return;
@@ -2386,14 +2393,14 @@ export const YoutubePluginView: React.FC<YoutubePluginViewProps> = ({
             <div className={classNames('youtnote-plugin__player-container', {
                 // Only the player box reflects the load; the notes pane stays
                 // fully interactive while the video buffer fills.
-                'youtnote-plugin__player-container--loading': isPlayerActivated && !isPlayerReady && !hasPlaybackProgress && !activeVideo?.embedDisabled,
+                'youtnote-plugin__player-container--loading': isPlayerActivated && !isPlayerReady && !hasPlaybackProgress && !isEmbedDisabled(activeVideo),
             })}>
             <iframe
                 ref={iframeRef}
                 className={classNames('youtnote-plugin__iframe', {
                     // Nothing is loaded while the view is just showing notes:
                     // the iframe keeps no src and stays out of sight.
-                    'youtnote-plugin__iframe-hidden': !activeVideo || !isPlayerActivated || activeVideo.embedDisabled,
+                    'youtnote-plugin__iframe-hidden': !activeVideo || !isPlayerActivated || isEmbedDisabled(activeVideo),
                 })}
                 allow="autoplay; encrypted-media; fullscreen"
                 referrerPolicy="strict-origin-when-cross-origin"
@@ -2403,7 +2410,7 @@ export const YoutubePluginView: React.FC<YoutubePluginViewProps> = ({
                     {videos.length === 0 ? "Add a video to get started" : "Select a video"}
                 </div>
             )}
-            {activeVideo?.embedDisabled && (
+            {activeVideo && isEmbedDisabled(activeVideo) && (
                 <div className="youtnote-plugin__player-placeholder youtnote-plugin__player-placeholder--embed-disabled">
                     <a
                         className="youtnote-plugin__player-activate-btn"
@@ -2429,7 +2436,7 @@ export const YoutubePluginView: React.FC<YoutubePluginViewProps> = ({
                     </div>
                 </div>
             )}
-            {activeVideo && !activeVideo.embedDisabled && !isPlayerActivated && (
+            {activeVideo && !isEmbedDisabled(activeVideo) && !isPlayerActivated && (
                 <div className="youtnote-plugin__player-placeholder">
                     <button
                         type="button"
@@ -2452,7 +2459,7 @@ export const YoutubePluginView: React.FC<YoutubePluginViewProps> = ({
                     )}
                 </div>
             )}
-            {activeVideo && !activeVideo.embedDisabled && isPlayerActivated && !isPlayerReady && !hasPlaybackProgress && (
+            {activeVideo && !isEmbedDisabled(activeVideo) && isPlayerActivated && !isPlayerReady && !hasPlaybackProgress && (
                 <div className="youtnote-plugin__loading-container">
                     <div className="youtnote-plugin__dot-pulse"></div>
                     <div className="youtnote-plugin__loading-text">Loading video player...</div>
