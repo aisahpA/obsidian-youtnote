@@ -57,6 +57,7 @@ vi.mock('./view', () => ({
 vi.mock('./settings', () => ({
     YoutnoteSettingTab: class {},
     mergePluginSettings: vi.fn((raw: unknown) => raw ?? {}),
+    normalizeFolderPath: (value: string): string => value.trim().replace(/^\/+|\/+$/g, ''),
 }));
 
 vi.mock('./markdownEditor', () => ({
@@ -294,6 +295,7 @@ describe('YoutnotePlugin AI task workflow', () => {
         const app = makeApp(secret);
         const plugin = new YoutnotePluginClass(app as never, { id: 'youtnote' } as never);
         plugin.settings = {
+            defaultNewFileFolder: '',
             pinOnPhone: false,
             loadVideoOnOpen: false,
             autoplayOnNoteSelect: false,

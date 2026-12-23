@@ -1,4 +1,4 @@
-import { App, PluginSettingTab, SecretComponent, Setting } from "obsidian";
+import { AbstractInputSuggest, App, PluginSettingTab, SecretComponent, Setting, TFolder } from "obsidian";
 import YoutnotePlugin from "./main";
 import { AISettings, PluginSettings } from "./types";
 import { AIProviderError } from "./ai/types";
@@ -8,6 +8,7 @@ import type { AIProviderId, ConfiguredAIProviderId } from "./ai/types";
 import { URI_SCHEME_GUIDE_URL } from "./constants";
 
 export const DEFAULT_SETTINGS: PluginSettings = {
+	defaultNewFileFolder: '',
 	loadVideoOnOpen: true,
 	autoplayOnNoteSelect: false,
 	autoplayOnVideoSelect: false,
@@ -37,6 +38,46 @@ const VALID_PROVIDER_IDS = new Set<string>(['none', 'openai', 'anthropic', 'goog
 
 function isRecord(value: unknown): value is Record<string, unknown> {
 	return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+/** Trim a vault-relative folder path; '' means "unset" (follow the active file). */
+export function normalizeFolderPath(value: string): string {
+	return value.trim().replace(/^\/+|\/+$/g, '');
+}
+
+class FolderSuggest extends AbstractInputSuggest<TFolder> {
+	constructor(
+		app: App,
+		inputEl: HTMLInputElement,
+		private readonly onFolderSelect: (path: string) => void,
+	) {
+		super(app, inputEl);
+	}
+
+	protected getSuggestions(query: string): TFolder[] {
+		const normalized = normalizeFolderPath(query).toLowerCase();
+		const folders: TFolder[] = [];
+		this.app.vault.getAllLoadedFiles().forEach(file => {
+			if (file instanceof TFolder) {
+				folders.push(file);
+			}
+		});
+		return folders
+			.filter(folder => folder.path.toLowerCase().includes(normalized))
+			.sort((a, b) => a.path.localeCompare(b.path));
+	}
+
+	renderSuggestion(folder: TFolder, el: HTMLElement): void {
+		el.setText(folder.path || '/');
+	}
+
+	selectSuggestion(folder: TFolder): void {
+		this.setValue(folder.path);
+		this.close();
+		// setValue only updates the DOM input; TextComponent.onChange does not
+		// fire, so persist the chosen folder explicitly.
+		this.onFolderSelect(folder.path);
+	}
 }
 
 function mergeStringMap(raw: unknown): Record<ConfiguredAIProviderId, string> {
@@ -92,6 +133,9 @@ export function mergePluginSettings(raw: unknown): PluginSettings {
 	// Unlike the other flags this one defaults to on, so a saved file that
 	// predates the setting must inherit that default rather than be coerced
 	// to false. Only an explicitly stored boolean turns it off.
+	merged.defaultNewFileFolder = typeof source.defaultNewFileFolder === 'string'
+		? source.defaultNewFileFolder
+		: DEFAULT_SETTINGS.defaultNewFileFolder;
 	merged.loadVideoOnOpen = typeof source.loadVideoOnOpen === 'boolean'
 		? source.loadVideoOnOpen
 		: DEFAULT_SETTINGS.loadVideoOnOpen;
@@ -195,7 +239,7 @@ interface CustomDef {
 	desc: Desc;
 	id?: string;
 	visible?: () => boolean;
-	render: (setting: Setting) => void;
+	render: (setting: Setting, tab: YoutnoteSettingTab) => void;
 }
 
 type SettingItemDef = ToggleDef | DropdownDef | CustomDef;
@@ -249,6 +293,30 @@ const SETTING_DEFINITIONS: SettingGroupDef[] = [
 				name: 'Remember playback position',
 				desc: 'Remember each video’s playback position when switching videos in open file.',
 				key: 'rememberPlaybackPosition',
+			},
+			{
+				kind: 'custom',
+				name: 'Default folder for new youtnote files',
+				desc: 'Folder in this vault where new youtnote files are created. Leave empty to use the active file’s folder (or the vault root when no file is open). Right-clicking a folder still creates the new file in that folder.',
+				render: (setting, tab) => {
+					const saveFolderPath = async (value: string): Promise<void> => {
+						const normalized = normalizeFolderPath(value);
+						if (normalized === tab.plugin.settings.defaultNewFileFolder) {
+							return;
+						}
+						tab.plugin.settings.defaultNewFileFolder = normalized;
+						await tab.plugin.saveDataState();
+						tab.plugin.refreshAllViews();
+					};
+					setting.addText(text => {
+						text.setPlaceholder('Follow active file')
+							.setValue(tab.plugin.settings.defaultNewFileFolder)
+							.onChange(saveFolderPath);
+						new FolderSuggest(tab.app, text.inputEl, (path) => {
+							void saveFolderPath(path);
+						});
+					});
+				},
 			},
 			{
 				kind: 'dropdown',
@@ -649,7 +717,7 @@ export class YoutnoteSettingTab extends PluginSettingTab {
 					const setting = new Setting(containerEl)
 						.setName(item.name)
 						.setDesc(resolveDesc(item.desc));
-					item.render(setting);
+					item.render(setting, this);
 				}
 			}
 		}
@@ -689,7 +757,7 @@ export class YoutnoteSettingTab extends PluginSettingTab {
 					} = {
 						name: item.name,
 						desc: resolveDesc(item.desc),
-						render: item.render,
+						render: (setting: Setting) => item.render(setting, this),
 					};
 					if (item.visible) {
 						def.visible = item.visible;

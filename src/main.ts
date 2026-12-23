@@ -1,6 +1,6 @@
 import { Plugin, TFile, TFolder, ViewState, WorkspaceLeaf, addIcon, MarkdownView } from 'obsidian';
 import type { Notice } from 'obsidian';
-import { YoutnoteSettingTab, mergePluginSettings } from './settings';
+import { YoutnoteSettingTab, mergePluginSettings, normalizeFolderPath } from './settings';
 import { YoutnoteView, VIEW_TYPE } from './view';
 import { PluginSettings, PluginData, MarkdownEditorClass, Video, Note, VideoId, NoteId, TranscriptEntry } from './types';
 import type { AIGenerationDialogOptions } from './types';
@@ -99,7 +99,7 @@ export default class YoutnotePlugin extends Plugin {
             id: 'create-file',
             name: 'Create new file',
             callback: async () => {
-                const folder = this.app.workspace.getActiveFile()?.parent?.path || '';
+                const folder = this.resolveNewFileFolder();
                 await this.createYoutnoteInFolder(folder);
             }
         });
@@ -735,11 +735,33 @@ export default class YoutnotePlugin extends Plugin {
         return cache?.frontmatter?.['youtnote'] === true;
     }
 
+    /**
+     * Resolve the folder for a new youtnote file. An empty setting keeps the
+     * previous behavior (active file's folder, or vault root). If the configured
+     * folder is missing, fall back with a warning instead of creating a folder.
+     */
+    private resolveNewFileFolder(): string {
+        const fallback = this.app.workspace.getActiveFile()?.parent?.path || '';
+        const configured = normalizeFolderPath(this.settings.defaultNewFileFolder ?? '');
+        if (!configured) {
+            return fallback;
+        }
+        const target = this.app.vault.getAbstractFileByPath(configured);
+        if (target instanceof TFolder) {
+            return configured;
+        }
+        showYoutnoteNotice(
+            `Default youtnote folder "${configured}" was not found; created in the current folder instead.`,
+            { severity: 'warning' },
+        );
+        return fallback;
+    }
+
     // Create a new Youtnote file inside the given folder (use '' for vault root),
-    // resolving name collisions with a numeric suffix, then open it in a new tab
-    // in the Youtnote view. Shared by the create-file command and the folder
-    // context-menu item.
-    private async createYoutnoteInFolder(folderPath: string): Promise<void> {
+    // resolving name collisions with a numeric suffix, then open and focus it in
+    // a new tab in the Youtnote view. Shared by the create-file command, the
+    // folder context-menu item, and URI-scheme creation.
+    private async createYoutnoteInFolder(folderPath: string): Promise<{ file: TFile; leaf: WorkspaceLeaf }> {
         const baseFileName = 'Youtnote Untitled';
         let newFileName = `${baseFileName}.md`;
         let newFilePath = folderPath ? `${folderPath}/${newFileName}` : newFileName;
@@ -754,11 +776,15 @@ export default class YoutnotePlugin extends Plugin {
 
         const newFile = await this.app.vault.create(newFilePath, createEmptyYoutnoteMarkdown());
 
-        // Open the new file in a new tab directly in the Youtnote view
+        // Always open in a new tab and focus it explicitly, so the file is
+        // visible even when Obsidian's "Always focus new tabs" is off.
         const leaf = this.app.workspace.getLeaf(true);
         await leaf.openFile(newFile);
         this.youtnoteFileModes[leaf.id ?? newFile.path] = VIEW_TYPE;
         await this.setYoutnoteView(leaf);
+        this.app.workspace.setActiveLeaf(leaf, { focus: true });
+
+        return { file: newFile, leaf };
     }
 
     async isYoutnoteFile(file: TFile): Promise<boolean> {
@@ -865,26 +891,7 @@ export default class YoutnotePlugin extends Plugin {
      * Returns the created file and the leaf it was opened in.
      */
     async createYoutnoteFile(): Promise<{ file: TFile; leaf: WorkspaceLeaf }> {
-        const folder = this.app.workspace.getActiveFile()?.parent?.path || '';
-        const baseFileName = 'Youtnote Untitled';
-        let newFileName = `${baseFileName}.md`;
-        let newFilePath = folder ? `${folder}/${newFileName}` : newFileName;
-
-        let i = 1;
-        while (await this.app.vault.adapter.exists(newFilePath)) {
-            newFileName = `${baseFileName} ${i}.md`;
-            newFilePath = folder ? `${folder}/${newFileName}` : newFileName;
-            i++;
-        }
-
-        const newFile = await this.app.vault.create(newFilePath, createEmptyYoutnoteMarkdown());
-
-        const leaf = this.app.workspace.getLeaf(true);
-        await leaf.openFile(newFile);
-        this.youtnoteFileModes[leaf.id ?? newFile.path] = VIEW_TYPE;
-        await this.setYoutnoteView(leaf);
-
-        return { file: newFile, leaf };
+        return this.createYoutnoteInFolder(this.resolveNewFileFolder());
     }
 
     /**

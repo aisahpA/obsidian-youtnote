@@ -90,6 +90,7 @@ export interface AISettings {
 }
 
 export interface PluginSettings {
+	defaultNewFileFolder: string;
 	pinOnPhone: boolean;
 	loadVideoOnOpen: boolean;
 	autoplayOnNoteSelect: boolean;

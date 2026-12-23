@@ -1115,6 +1115,31 @@ describe('YoutnoteView write modes and legacy conversion', () => {
         expect(records[0].classes).toEqual([]);
     });
 
+    it('focuses the exported file tab explicitly when opening is enabled', async () => {
+        const { store, view, file, plugin, app } = makeFixture();
+        const f = file('a.md');
+        store.set(f.path, V2);
+        await view.onLoadFile(f);
+        unsafeCast<Record<string, unknown>>(plugin).settings = { openExportedFile: true };
+        const create = vi.fn(async (path: string, _data: string) => ({ path }));
+        const openFile = vi.fn(async () => {});
+        const setActiveLeaf = vi.fn();
+        const leaf = { openFile };
+        unsafeCast<Record<string, unknown>>(app).vault = {
+            ...app.vault,
+            adapter: { exists: vi.fn(async () => false) },
+            create,
+        };
+        unsafeCast<Record<string, unknown>>(app).workspace = {
+            ...app.workspace,
+            getLeaf: vi.fn(() => leaf),
+            setActiveLeaf,
+        };
+        await view.createExportFile('a - Export', 'export body');
+        expect(openFile).toHaveBeenCalledTimes(1);
+        expect(setActiveLeaf).toHaveBeenCalledWith(leaf, { focus: true });
+    });
+
     describe('backup before legacy conversion', () => {
         it('creates an exact legacy backup in the same folder and converts the original in place', async () => {
             const { store, vault, view, file } = makeFixture();

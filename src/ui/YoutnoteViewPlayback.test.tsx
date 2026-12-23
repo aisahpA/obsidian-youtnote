@@ -227,6 +227,7 @@ function makeVideo(id: VideoId, ytId: string): Video {
 
 function makeSettings(overrides: Partial<PluginSettings> = {}): PluginSettings {
     return {
+        defaultNewFileFolder: '',
         pinOnPhone: false,
         loadVideoOnOpen: false,
         autoplayOnNoteSelect: false,

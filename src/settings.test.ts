@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import { AbstractInputSuggest } from 'obsidian';
 
 interface NoticeRecord {
     message: string;
@@ -13,9 +14,15 @@ interface ToggleRecord {
     onChange: ((value: boolean) => Promise<void>) | undefined;
 }
 
+interface TextRecord {
+    value: unknown;
+    onChange: ((value: string) => Promise<void>) | undefined;
+}
+
 interface SettingRecord {
     name?: unknown;
     toggle?: ToggleRecord;
+    text?: TextRecord;
 }
 
 const settingRecords: SettingRecord[] = [];
@@ -71,22 +78,38 @@ vi.mock('obsidian', () => {
             callback({ setButtonText() { return this; }, setDisabled() { return this; }, onClick() { return this; } });
             return this;
         }
-        addText(callback: (text: { setPlaceholder(v: string): unknown; setValue(v: string): unknown; onChange(cb: (v: string) => void): unknown; inputEl: { type: string; min: string; addEventListener(): void; setAttribute(): void } }) => void): this {
+        addText(callback: (text: { setPlaceholder(v: string): unknown; setValue(v: string): unknown; onChange(cb: (v: string) => Promise<void>): unknown; inputEl: { type: string; min: string; addEventListener(): void; setAttribute(): void } }) => void): this {
+            const record: TextRecord = { value: undefined, onChange: undefined };
             callback({
                 setPlaceholder() { return this; },
-                setValue() { return this; },
-                onChange() { return this; },
+                setValue(v: string) { record.value = v; return this; },
+                onChange(cb: (v: string) => Promise<void>) { record.onChange = cb; return this; },
                 inputEl: { type: '', min: '', addEventListener() {}, setAttribute() {} },
             });
+            this.record.text = record;
             return this;
         }
     }
+    class AbstractInputSuggest {
+        static instances: AbstractInputSuggest[] = [];
+        app: unknown;
+        inputEl: unknown;
+        setValue = vi.fn();
+        close = vi.fn();
+        constructor(app: unknown, inputEl: unknown) {
+            this.app = app;
+            this.inputEl = inputEl;
+            AbstractInputSuggest.instances.push(this);
+        }
+    }
     return {
+        AbstractInputSuggest,
         App: class App {},
         Notice: FakeNotice,
         PluginSettingTab,
         SecretComponent: class SecretComponent {},
         Setting,
+        TFolder: class TFolder {},
     };
 });
 
@@ -206,6 +229,91 @@ describe('mergePluginSettings', () => {
         expect(merged.ai.availableModels).not.toBe(DEFAULT_SETTINGS.ai.availableModels);
         merged.ai.availableModels.openai.push('x');
         expect(DEFAULT_SETTINGS.ai.availableModels.openai).toEqual([]);
+    });
+});
+
+describe('defaultNewFileFolder setting', () => {
+    const stubFragment = () => {
+        vi.stubGlobal('createFragment', (callback: (frag: {
+            appendText(text: string): void;
+            createEl(tag: string): unknown;
+        }) => void) => {
+            callback({ appendText: vi.fn(), createEl: () => ({}) });
+            return {};
+        });
+    };
+
+    it('defaults to empty and only accepts strings', () => {
+        expect(DEFAULT_SETTINGS.defaultNewFileFolder).toBe('');
+        expect(mergePluginSettings(undefined).defaultNewFileFolder).toBe('');
+        expect(mergePluginSettings({ defaultNewFileFolder: 'Notes/Youtnotes' }).defaultNewFileFolder)
+            .toBe('Notes/Youtnotes');
+        for (const invalid of [true, 1, {}, [], null]) {
+            expect(mergePluginSettings({ defaultNewFileFolder: invalid }).defaultNewFileFolder).toBe('');
+        }
+    });
+
+    it('normalizes and persists the folder path from legacy display()', async () => {
+        stubFragment();
+        try {
+            settingRecords.length = 0;
+            const saveDataState = vi.fn(() => Promise.resolve());
+            const refreshAllViews = vi.fn();
+            const plugin = {
+                settings: mergePluginSettings({ defaultNewFileFolder: 'Notes/Youtnotes' }),
+                saveDataState,
+                refreshAllViews,
+            };
+            const tab = new YoutnoteSettingTab({} as never, plugin as never);
+            tab.display();
+
+            const record = settingRecords.find(item => item.name === 'Default folder for new youtnote files');
+            expect(record?.text?.value).toBe('Notes/Youtnotes');
+            await record!.text!.onChange!('  /Notes/Exports/  ');
+            expect(plugin.settings.defaultNewFileFolder).toBe('Notes/Exports');
+            expect(saveDataState).toHaveBeenCalledTimes(1);
+            expect(refreshAllViews).toHaveBeenCalledTimes(1);
+        } finally {
+            vi.unstubAllGlobals();
+        }
+    });
+
+    it('saves the selected folder rather than previously typed text', async () => {
+        stubFragment();
+        try {
+            settingRecords.length = 0;
+            const instances = (AbstractInputSuggest as unknown as { instances: unknown[] }).instances;
+            instances.length = 0;
+            const saveDataState = vi.fn(() => Promise.resolve());
+            const refreshAllViews = vi.fn();
+            const plugin = {
+                settings: mergePluginSettings({ defaultNewFileFolder: '' }),
+                saveDataState,
+                refreshAllViews,
+            };
+            const tab = new YoutnoteSettingTab({} as never, plugin as never);
+            tab.display();
+
+            const record = settingRecords.find(item => item.name === 'Default folder for new youtnote files');
+            await record!.text!.onChange!('Notes/Ch');
+            expect(plugin.settings.defaultNewFileFolder).toBe('Notes/Ch');
+
+            const suggest = instances.at(-1) as {
+                selectSuggestion(folder: unknown): void;
+                setValue: ReturnType<typeof vi.fn>;
+                close: ReturnType<typeof vi.fn>;
+            };
+            suggest.selectSuggestion({ path: 'Notes/Chosen' });
+            await Promise.resolve();
+
+            expect(suggest.setValue).toHaveBeenCalledWith('Notes/Chosen');
+            expect(suggest.close).toHaveBeenCalledTimes(1);
+            expect(plugin.settings.defaultNewFileFolder).toBe('Notes/Chosen');
+            expect(saveDataState).toHaveBeenCalledTimes(2);
+            expect(refreshAllViews).toHaveBeenCalledTimes(2);
+        } finally {
+            vi.unstubAllGlobals();
+        }
     });
 });
 

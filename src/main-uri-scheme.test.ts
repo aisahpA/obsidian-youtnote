@@ -6,6 +6,7 @@
  * actual theme colors still require manual verification.
  */
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { TFolder } from 'obsidian';
 import type { App, TFile, WorkspaceLeaf } from 'obsidian';
 import type YoutnotePlugin from './main';
 import { YoutnoteView, VIEW_TYPE } from './view';
@@ -61,6 +62,7 @@ vi.mock('./view', () => ({
 vi.mock('./settings', () => ({
     YoutnoteSettingTab: class {},
     mergePluginSettings: vi.fn((raw: unknown) => raw ?? {}),
+    normalizeFolderPath: (value: string): string => value.trim().replace(/^\/+|\/+$/g, ''),
 }));
 
 vi.mock('./markdownEditor', () => ({
@@ -98,6 +100,8 @@ interface UriSchemeInternals {
     handleUriSchemeAppend(normalizedUrl: string): Promise<void>;
     handleUriSchemeGeneralNote(normalizedUrl: string, text: string): Promise<void>;
     fetchVideoMetadata(normalizedUrl: string): Promise<{ title: string; thumbnail: string; durationSec: number }>;
+    createYoutnoteInFolder(folderPath: string): Promise<{ file: TFile; leaf: WorkspaceLeaf }>;
+    createYoutnoteFile(): Promise<{ file: TFile; leaf: WorkspaceLeaf }>;
 }
 
 describe('YoutnotePlugin URI scheme notices', () => {
@@ -273,6 +277,91 @@ describe('YoutnotePlugin URI scheme notices', () => {
             const { plugin } = makePlugin([{ view: {} }]);
 
             expect(plugin.getOpenYoutnoteView()).toBeNull();
+        });
+    });
+
+    describe('new file creation', () => {
+        const makeCreationPlugin = (options: {
+            defaultFolder?: string;
+            configuredFolder?: unknown;
+            activeFile?: unknown;
+        } = {}) => {
+            const leaf = unsafeCast<WorkspaceLeaf>({
+                id: 'leaf-1',
+                view: { getState: () => ({ file: 'Youtnote Untitled.md' }) },
+                openFile: vi.fn(async () => {}),
+                setViewState: vi.fn(async () => {}),
+            });
+            const exists = vi.fn(async (_path: string) => false);
+            const create = vi.fn(async (path: string) =>
+                unsafeCast<TFile>({ path, basename: path.replace(/\.md$/, '') }));
+            const getLeaf = vi.fn(() => leaf);
+            const setActiveLeaf = vi.fn();
+            const getAbstractFileByPath = vi.fn(() => options.configuredFolder);
+            const app = unsafeCast<App>({
+                vault: { adapter: { exists }, create, getAbstractFileByPath },
+                workspace: {
+                    getLeaf,
+                    setActiveLeaf,
+                    getActiveFile: vi.fn(() => options.activeFile ?? null),
+                },
+            });
+            const plugin = new YoutnotePluginClass(app, unsafeCast({ id: 'youtnote' }));
+            unsafeCast<Record<string, unknown>>(plugin).settings = {
+                defaultNewFileFolder: options.defaultFolder ?? '',
+            };
+            return { plugin, internals: unsafeCast<UriSchemeInternals>(plugin), leaf, create, getLeaf, setActiveLeaf, getAbstractFileByPath };
+        };
+
+        it('opens a new tab and focuses it explicitly', async () => {
+            const { internals, leaf, getLeaf, setActiveLeaf } = makeCreationPlugin();
+
+            const result = await internals.createYoutnoteInFolder('Notes');
+
+            expect(getLeaf).toHaveBeenCalledWith(true);
+            expect(setActiveLeaf).toHaveBeenCalledWith(leaf, { focus: true });
+            expect(result.leaf).toBe(leaf);
+            expect(result.file.path).toBe('Notes/Youtnote Untitled.md');
+        });
+
+        it('uses the configured default folder for URI-scheme creation', async () => {
+            const folder = Object.assign(new TFolder(), { path: 'Notes/Youtnotes' });
+            const { internals, create, getAbstractFileByPath } = makeCreationPlugin({
+                defaultFolder: ' /Notes/Youtnotes/ ',
+                configuredFolder: folder,
+            });
+
+            await internals.createYoutnoteFile();
+
+            expect(getAbstractFileByPath).toHaveBeenCalledWith('Notes/Youtnotes');
+            expect(create).toHaveBeenCalledWith('Notes/Youtnotes/Youtnote Untitled.md', expect.any(String));
+            expect(noticeRecords).toHaveLength(0);
+        });
+
+        it('follows the active file folder when the setting is empty', async () => {
+            const { internals, create, getAbstractFileByPath } = makeCreationPlugin({
+                activeFile: { parent: { path: 'Inbox' } },
+            });
+
+            await internals.createYoutnoteFile();
+
+            expect(getAbstractFileByPath).not.toHaveBeenCalled();
+            expect(create).toHaveBeenCalledWith('Inbox/Youtnote Untitled.md', expect.any(String));
+        });
+
+        it('warns and falls back when the configured folder is missing', async () => {
+            const { internals, create } = makeCreationPlugin({
+                defaultFolder: 'Notes/Gone',
+                configuredFolder: null,
+                activeFile: { parent: { path: 'Inbox' } },
+            });
+
+            await internals.createYoutnoteFile();
+
+            expect(create).toHaveBeenCalledWith('Inbox/Youtnote Untitled.md', expect.any(String));
+            expect(noticeRecords).toHaveLength(1);
+            expect(noticeRecords[0].classes).toEqual(['youtnote-plugin__notice-warning']);
+            expect(noticeRecords[0].message).toContain('Notes/Gone');
         });
     });
 });
